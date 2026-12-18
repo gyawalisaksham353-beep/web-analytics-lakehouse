@@ -54,7 +54,10 @@ Thumbs.db
 # Guide PDF: course material, kept locally as source of truth, never published
 docs/reference/*.pdf
 
-# Private working files: Claude config, prompts, learning notes and docs stay local
+# Private working files stay local. docs/ itself is public (guide §6:
+# architecture, data model, decisions, runbook); only these parts are private.
 CLAUDE.md
 .claude/
-docs/
+docs/learning/
+docs/reference/
+docs/phase0/
