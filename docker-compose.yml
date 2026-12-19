@@ -3,7 +3,8 @@
 # Services are added one at a time, each verified before the next:
 #   minio      - S3-compatible object storage (Iceberg and DuckLake data files)
 #   postgres   - one server; separate database + owner role per component
-#   (next)     - lakekeeper, airflow
+#   lakekeeper - Iceberg REST catalog for Bronze (one-shot migrate, then serve)
+#   (next)     - airflow
 #
 # All settings come from .env (copy of .env.example with real local values;
 # never committed). Run `make env` to create it.
@@ -45,6 +46,44 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+
+  # One-shot: creates/updates Lakekeeper's tables in its Postgres database,
+  # then exits. `lakekeeper` only starts after it finished successfully.
+  lakekeeper-migrate:
+    image: &lakekeeper-image quay.io/lakekeeper/catalog:v0.15.3@sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628
+    environment: &lakekeeper-env
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_PG_ENCRYPTION_KEY:?set in .env}
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
+      RUST_LOG: info
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Iceberg REST catalog for Bronze. Stores table metadata pointers in
+  # Postgres; data and metadata files live in MinIO.
+  lakekeeper:
+    image: *lakekeeper-image
+    environment: *lakekeeper-env
+    command: ["serve"]
+    ports:
+      - "${LAKEKEEPER_PORT:-8181}:8181"
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 5s
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

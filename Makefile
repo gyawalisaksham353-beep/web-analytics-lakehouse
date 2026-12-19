@@ -1,11 +1,11 @@
 # Common commands. Run `make help` to list them.
 .DEFAULT_GOAL := help
-.PHONY: help env up down ps logs
+.PHONY: help env up down ps logs bootstrap
 
 help:  ## List available commands
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-8s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-env:   ## Create local .env with random passwords (never overwrites)
+env:   ## Create .env, or add keys it is missing (random passwords, never shown)
 	@bash scripts/make_env.sh
 
 up:    ## Build and start the stack in the background
@@ -19,3 +19,6 @@ ps:    ## Show service status and health
 
 logs:  ## Follow logs of all services
 	docker compose logs -f
+
+bootstrap: ## Create bucket, bootstrap Lakekeeper, create Bronze warehouse (idempotent)
+	@set -a && . ./.env && set +a && .venv/bin/python scripts/bootstrap_lakekeeper.py
