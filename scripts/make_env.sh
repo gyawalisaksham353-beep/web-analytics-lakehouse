@@ -2,7 +2,8 @@
 # Create or extend the local .env from .env.example.
 #
 # Every value in .env.example that starts with "change-me" is replaced by a
-# random 24-character hex password; other values are copied as they are.
+# random 24-character hex password ("change-me-fernet..." by a Fernet key);
+# other values are copied as they are.
 #
 # - First run: creates .env.
 # - Later runs: appends only the keys that .env does not have yet (new
@@ -17,7 +18,10 @@ umask 077   # .env readable by you only
 # Print KEY=value for one template line, generating a password if needed.
 render_line() {
   local line=$1
-  if [[ "$line" =~ ^([A-Z0-9_]+)=change-me ]]; then
+  if [[ "$line" =~ ^([A-Z0-9_]+)=change-me-fernet ]]; then
+    # Fernet keys (Airflow) must be 32 random bytes, url-safe base64.
+    printf '%s=%s\n' "${BASH_REMATCH[1]}" "$(openssl rand -base64 32 | tr '+/' '-_')"
+  elif [[ "$line" =~ ^([A-Z0-9_]+)=change-me ]]; then
     printf '%s=%s\n' "${BASH_REMATCH[1]}" "$(openssl rand -hex 12)"
   else
     printf '%s\n' "$line"

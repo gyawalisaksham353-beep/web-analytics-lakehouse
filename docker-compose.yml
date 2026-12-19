@@ -4,12 +4,38 @@
 #   minio      - S3-compatible object storage (Iceberg and DuckLake data files)
 #   postgres   - one server; separate database + owner role per component
 #   lakekeeper - Iceberg REST catalog for Bronze (one-shot migrate, then serve)
-#   (next)     - airflow
+#   airflow-*  - orchestration: init (one-shot), api-server, scheduler, dag-processor
 #
 # All settings come from .env (copy of .env.example with real local values;
 # never committed). Run `make env` to create it.
 
 name: wal
+
+# Settings shared by every Airflow service (YAML anchor, reused below with <<:).
+# Based on the official Airflow 3.4.1 docker-compose.yaml, slimmed down:
+# LocalExecutor (tasks run as processes of the scheduler) instead of
+# CeleryExecutor, so no Redis, Celery workers or Flower - saves ~1 GB RAM.
+x-airflow-common: &airflow-common
+  image: apache/airflow:3.4.1-python3.12@sha256:b988b8debfe3aa993395fb5d276547e50c0e4dd38f53ecac457cb38586b8e3e7
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?set in .env}@postgres:5432/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set in .env}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
+    AIRFLOW__API_AUTH__JWT_ISSUER: airflow
+    # Task runners report back to the API server over this URL.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+  user: "${AIRFLOW_UID:-1000}:0"
+  depends_on: &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
 
 services:
   minio:
@@ -85,6 +111,73 @@ services:
       minio:
         condition: service_healthy
     restart: unless-stopped
+
+  # One-shot: migrates the Airflow database and creates the admin user
+  # (handled by the image's entrypoint via the _AIRFLOW_* variables).
+  airflow-init:
+    <<: *airflow-common
+    command: ["version"]
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set in .env}
+    restart: "no"
+
+  # Web UI + REST API + execution API (tasks talk to it). Host port 8081
+  # because 8080 is often taken by other local stacks.
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "${AIRFLOW_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Decides what runs when; with LocalExecutor it also runs the tasks.
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Parses DAG files in airflow/dags and stores them in the database.
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # No triggerer: it is only needed for deferrable operators, which we do not
+  # use yet. Asset-triggered DAGs are scheduled by the scheduler itself.
 
 volumes:
   minio-data:
