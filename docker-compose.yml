@@ -1,0 +1,27 @@
+# Web Analytics Lakehouse: local development stack.
+#
+# Services are added one at a time, each verified before the next:
+#   minio      - S3-compatible object storage (Iceberg and DuckLake data files)
+#   (next)     - postgres, lakekeeper, airflow
+#
+# All settings come from .env (copy of .env.example with real local values;
+# never committed). Run `make env` to create it.
+
+name: wal
+
+services:
+  minio:
+    image: wal-minio:RELEASE.2025-10-15T17-29-55Z
+    build: ./docker/minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"      # S3 API
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"  # web console
+    volumes:
+      - minio-data:/data
+    restart: unless-stopped
+
+volumes:
+  minio-data:
