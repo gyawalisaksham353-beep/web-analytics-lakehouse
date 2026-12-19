@@ -1,0 +1,49 @@
+# Continuous integration: runs on every pull request and on pushes to main.
+#
+# Guide §11 requires seven checks. Status of each (update as they are added):
+#   1. Lint                         -> job `lint`         (active)
+#   2. Unit tests                   -> not yet: no tested modules exist (Phase 1)
+#   3. dbt build on a small fixture -> not yet (Phase 2)
+#   4. Ossie validation + drift     -> not yet (Phase 5)
+#   5. Power BI converter run       -> not yet (Phase 5)
+#   6. SQL/DAX metric parity        -> not yet (Phase 5/6)
+#   7. Secret scan incl. history    -> job `secret-scan` (active)
+#
+# Security choices:
+#   - Third-party actions are pinned by commit SHA, not by tag: a tag can be
+#     moved to different code; a commit SHA cannot (same idea as image digests).
+#   - Least privilege: the workflow token can only read the repository.
+#   - No real credentials are needed or available here.
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Ruff lint
+        run: uvx ruff@0.17.8 check . --output-format github
+      - name: Ruff format check
+        run: uvx ruff@0.17.8 format --check .
+
+  secret-scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history: a secret deleted later is still in old commits
+      - name: Gitleaks (full history)
+        run: >
+          docker run --rm -v "$PWD:/repo:ro"
+          zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --no-banner --exit-code 1

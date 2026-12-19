@@ -1,0 +1,26 @@
+# Project-wide Python tool configuration.
+# Package pins live in requirements files per component (e.g. docker/airflow/);
+# this file only configures tools so every component is checked the same way.
+
+[project]
+name = "web-analytics-lakehouse"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["spikes/**/.venv", "dbt/target", "dbt/dbt_packages"]
+
+[tool.ruff.lint]
+# E/F: pycodestyle errors + pyflakes (real bugs: unused names, undefined names)
+# I:   import order          B:  bugbear (likely bugs, e.g. mutable default args)
+# UP:  modern Python syntax  S:  bandit security checks (e.g. SQL built from strings)
+# N:   naming conventions    SIM: simplifications
+select = ["E", "F", "I", "B", "UP", "S", "N", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use plain `assert` by design.
+"**/tests/**" = ["S101"]
+# Spikes are throwaway experiments; still linted, but asserts are allowed.
+"spikes/**" = ["S101"]

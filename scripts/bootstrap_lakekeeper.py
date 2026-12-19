@@ -32,13 +32,14 @@ DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000000"
 def api(method: str, path: str, body: dict | None = None) -> dict:
     """Call the Lakekeeper management API and return the JSON response ({} if empty)."""
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310 (see comment below)
         LAKEKEEPER_URL + path,
         data=data,
         method=method,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
+    # S310: URL is always http://localhost:<port>, built above; no user-supplied scheme.
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
         raw = response.read()
     return json.loads(raw) if raw else {}
 
