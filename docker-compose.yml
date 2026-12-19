@@ -5,6 +5,7 @@
 #   postgres   - one server; separate database + owner role per component
 #   lakekeeper - Iceberg REST catalog for Bronze (one-shot migrate, then serve)
 #   airflow-*  - orchestration: init (one-shot), api-server, scheduler, dag-processor
+#   mc         - MinIO admin client, on demand only (profile "tools")
 #
 # All settings come from .env (copy of .env.example with real local values;
 # never committed). Run `make env` to create it.
@@ -50,6 +51,21 @@ services:
     volumes:
       - minio-data:/data
     restart: unless-stopped
+
+  # MinIO admin client, run on demand (profile "tools": `docker compose up`
+  # does not start it). Example:
+  #   docker compose run --rm mc admin info local
+  # The alias "local" is configured from .env through MC_HOST_local, so no
+  # credentials are stored in the image or typed on the command line.
+  mc:
+    image: wal-mc:RELEASE.2025-08-13T08-35-41Z
+    build: ./docker/mc
+    profiles: ["tools"]
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER:?set in .env}:${MINIO_ROOT_PASSWORD:?set in .env}@minio:9000
+    depends_on:
+      minio:
+        condition: service_healthy
 
   postgres:
     image: postgres:17.12-bookworm@sha256:73ff6ad13849baed31c40cddafedc540c259970a7217455e7ef0564b5e833708
