@@ -1,0 +1,16 @@
+# Checks that run on every `git commit`, once `pre-commit install` has been run.
+# Hooks are pinned by commit, because a tag can be moved to different code.
+repos:
+  # Python style: fixes what it can, then stops the commit so you can review.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339  # v0.17.8
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  # Stops a commit that contains something that looks like a secret.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
+    hooks:
+      - id: gitleaks

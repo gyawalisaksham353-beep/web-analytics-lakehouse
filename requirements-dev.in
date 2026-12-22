@@ -1,0 +1,12 @@
+# Host-side Python tools (scripts, tests, lint). Top-level pins only;
+# the full resolved set is in requirements-dev.lock (created with uv pip compile).
+# The same versions run inside Airflow where they overlap (see docker/airflow/).
+duckdb==1.5.5
+dbt-core==1.11.17
+dbt-duckdb==1.11.1
+pyiceberg[pyarrow,pyiceberg-core,sql-sqlite]==0.12.0
+google-cloud-bigquery==3.47.2
+google-cloud-bigquery-storage==2.44.0
+pre-commit==4.7.0
+pytest==9.2.0
+ruff==0.17.8
