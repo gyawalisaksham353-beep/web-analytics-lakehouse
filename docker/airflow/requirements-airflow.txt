@@ -1,0 +1,8 @@
+# Packages added to the Airflow environment itself (used in tasks, e.g.
+# ingestion: BigQuery -> Arrow -> Iceberg). Installed with Airflow's own
+# constraints so Airflow's tested versions are kept (google-cloud-bigquery
+# 3.47.1 and pyarrow 25.0.1 come from the base image under those constraints).
+# duckdb is removed from the constraints at build time: they pin 2.0.1 and
+# this project allows DuckDB 1.5.x only.
+duckdb==1.5.5
+pyiceberg[pyarrow,s3fs,pyiceberg-core]==0.12.0
