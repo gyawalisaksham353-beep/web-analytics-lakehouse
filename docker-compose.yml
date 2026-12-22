@@ -149,7 +149,7 @@ services:
       LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_PG_ENCRYPTION_KEY:?set in .env}
       LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
       LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
-      # The cache handed out expired storage credentials (docs/DECISIONS.md, entry 8).
+      # The cache handed out expired storage credentials.
       LAKEKEEPER__CACHE__STC__ENABLED: "false"
       RUST_LOG: info
     command: ["migrate"]

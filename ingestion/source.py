@@ -1,7 +1,7 @@
 """Source: the public Google Analytics sample in BigQuery, one table per date.
 
 Tables are read whole with `list_rows` instead of a SQL query, because our
-account may not run queries (docs/DECISIONS.md, entry 1).
+account may not run queries.
 """
 
 from __future__ import annotations
