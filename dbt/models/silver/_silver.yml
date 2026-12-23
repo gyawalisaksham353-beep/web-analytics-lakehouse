@@ -103,3 +103,38 @@ models:
           Order revenue in USD incl. tax and shipping, on purchase hits. Summed per session it can
           differ slightly from slv_sessions.total_revenue_usd (USD 18 over 8 days, in the 5
           sessions with two purchases); session revenue is official.
+
+  - name: slv_hit_products
+    description: >
+      One row per product per hit. About 93% of rows are impressions (product shown in a list):
+      exclude them with `not is_impression` for views and funnels. Count purchased products with
+      `is_purchase`; every purchase is tracked on two hits and only the first carries the money.
+    columns:
+      - name: product_key
+        description: md5 of hit_key | product_position.
+        data_tests:
+          - unique
+          - not_null
+      - name: hit_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('slv_hits')
+                field: hit_key
+      - name: product_position
+        description: 1-based position of the product in the hit's product list (not GA's productListPosition).
+      - name: is_impression
+        description: True if the product was only shown in a list. Source is TRUE or NULL; NULL becomes false.
+        data_tests:
+          - not_null
+      - name: is_purchase
+        description: True for a product on the purchase hit that carries revenue. Use it to count purchased products.
+        data_tests:
+          - not_null
+      - name: product_quantity
+        description: >
+          Units in the row's action: added to cart, removed, checked out or purchased (0 on views and
+          impressions). Purchased units = sum over rows with is_purchase.
+      - name: product_revenue_usd
+        description: Product revenue in USD, excl. tax and shipping; 0 on rows that are not purchases.

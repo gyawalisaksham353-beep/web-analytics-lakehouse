@@ -15,7 +15,7 @@ with hits as (
 
 select
     -- keys
-    md5(concat_ws('|', session_key, h.hitNumber))            as hit_key,
+    {{ hit_key('session_key', 'h.hitNumber') }}               as hit_key,
     session_key,
     session_date,
     h.hitNumber                                              as hit_number,
