@@ -59,3 +59,47 @@ models:
         description: Country; the geography used in reports.
         data_tests:
           - not_null
+
+  - name: slv_hits
+    description: >
+      One row per hit within a session. Transaction amounts are in USD; use `is_transaction`
+      to count purchases. Not carried from Bronze: app, publisher, latency, social,
+      experiment, promotion and custom fields (empty or masked in the sample).
+    columns:
+      - name: hit_key
+        description: md5 of session_key | hit_number.
+        data_tests:
+          - unique
+          - not_null
+      - name: session_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('slv_sessions')
+                field: session_key
+      - name: hit_number
+        data_tests:
+          - not_null
+      - name: hit_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [PAGE, EVENT, TRANSACTION, ITEM, SOCIAL, APPVIEW, EXCEPTION, TIMING]
+      - name: ecommerce_action_type
+        description: "GA code, text: '0' none, '1' list click, '2' detail view, '3' add to cart, '4' remove, '5' checkout, '6' purchase, '7' refund, '8' checkout option."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
+      - name: is_transaction
+        description: >
+          True for the hit that records a purchase: transaction ID and revenue present.
+          The second, revenue-less copy of each purchase hit is false.
+      - name: transaction_id
+        description: Order ID as tracked. Not unique per purchase (5 sessions in 8 days reuse one ID for two purchases); key transactions by hit_key.
+      - name: transaction_revenue_usd
+        description: >
+          Order revenue in USD incl. tax and shipping, on purchase hits. Summed per session it can
+          differ slightly from slv_sessions.total_revenue_usd (USD 18 over 8 days, in the 5
+          sessions with two purchases); session revenue is official.

@@ -1,28 +1,9 @@
 -- One row per GA session per date (GA ends sessions at midnight, so a visit that
 -- crosses midnight is two rows). Flat, typed and cleaned; no business metrics.
 
-with source as (
-
-    select * from {{ ref('stg_ga__sessions') }}
-
-),
-
--- A rerun of a Bronze day replaces it, so duplicates are not expected; keep the
--- latest load of a session anyway, so a duplicate can never reach Silver.
-deduplicated as (
-
-    select *
-    from source
-    qualify row_number() over (
-        partition by fullVisitorId, visitId, date
-        order by _ingested_at desc
-    ) = 1
-
-)
-
 select
     -- keys and time
-    md5(concat_ws('|', fullVisitorId, visitId, date))       as session_key,
+    session_key,
     date                                                    as session_date,   -- US Pacific day
     fullVisitorId                                           as full_visitor_id,
     visitId                                                 as visit_id,
@@ -69,4 +50,4 @@ select
     _batch_id                                               as batch_id,
     _ingested_at                                            as ingested_at
 
-from deduplicated
+from {{ ref('stg_ga__sessions') }}
