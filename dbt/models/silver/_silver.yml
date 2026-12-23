@@ -1,0 +1,61 @@
+version: 2
+
+models:
+  - name: slv_sessions
+    description: >
+      One row per GA session per date. Placeholders become 'Unknown', NULL totals become 0,
+      money is in USD. Not carried from Bronze: app-only totals (screen views), the deprecated
+      `totals.transactionRevenue`, ad-click details and device fields that the sample masks;
+      they remain in Bronze.
+    columns:
+      - name: session_key
+        description: md5 of full_visitor_id | visit_id | session_date. visit_id alone repeats across visitors; the date separates the two halves of a visit split at midnight.
+        data_tests:
+          - unique
+          - not_null
+      - name: session_date
+        description: Day of the session in the property's time zone (US Pacific). Use for daily reporting.
+        data_tests:
+          - not_null
+      - name: full_visitor_id
+        description: Browser cookie ID, text (15-19 digits). A browser, not a person.
+        data_tests:
+          - not_null
+      - name: visit_start_at
+        description: Session start, UTC. Use only to order events within a day.
+      - name: visits
+        description: 1 for a real session; 0 for a session without interaction hits. Sessions are rows with visits = 1.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: bounces
+        description: 1 if the session bounced, else 0. Bounce rate = sum(bounces) / sessions.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: transactions
+        description: Purchases recorded in the session (GA total). Official transaction count.
+      - name: total_revenue_usd
+        description: Session revenue in USD including tax and shipping (from micros). Official revenue.
+      - name: channel_grouping
+        description: GA's channel label. Source of the channel dimension (decision 20).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Organic Search, Social, Direct, Referral, Paid Search, Affiliates, Display, (Other)]
+      - name: traffic_source
+        description: Referring source as recorded. '(direct)' is over-reported in this public sample; use channel_grouping for channels.
+      - name: device_category
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [desktop, mobile, tablet, Unknown]
+      - name: country
+        description: Country; the geography used in reports.
+        data_tests:
+          - not_null
