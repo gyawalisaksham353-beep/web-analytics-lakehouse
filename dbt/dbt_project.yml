@@ -1,0 +1,19 @@
+# dbt project: Bronze (Iceberg) -> Silver (DuckLake). Gold is added in Phase 3.
+# Connections are in profiles.yml; run with `make dbt ARGS="..."`.
+name: ga_lakehouse
+version: "1.0.0"
+profile: ga_lakehouse
+config-version: 2
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+models:
+  ga_lakehouse:
+    # Staging: the only models that read Bronze. Ephemeral, so they are inlined
+    # into the models that use them and never stored.
+    staging:
+      +materialized: ephemeral
+    silver:
+      +materialized: table

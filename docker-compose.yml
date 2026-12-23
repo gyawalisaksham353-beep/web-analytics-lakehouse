@@ -41,9 +41,15 @@ x-airflow-common: &airflow-common
     MINIO_TRANSFORM_USER: ${MINIO_TRANSFORM_USER:?set in .env}
     MINIO_TRANSFORM_PASSWORD: ${MINIO_TRANSFORM_PASSWORD:?set in .env}
     DUCKLAKE_SILVER_DB_PASSWORD: ${DUCKLAKE_SILVER_DB_PASSWORD:?set in .env}
+    DBT_PROJECT_DIR: /opt/airflow/dbt
+    DBT_PROFILES_DIR: /opt/airflow/dbt
+    # The project is mounted read only; dbt writes its artifacts and logs here.
+    DBT_TARGET_PATH: /tmp/dbt/target
+    DBT_LOG_PATH: /tmp/dbt/logs
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./ingestion:/opt/airflow/ingestion:ro
+    - ./dbt:/opt/airflow/dbt:ro
     # Your Google login. If the file is missing, startup fails with a clear error.
     - type: bind
       source: ${HOME}/.config/gcloud/application_default_credentials.json
