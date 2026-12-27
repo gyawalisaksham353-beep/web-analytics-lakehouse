@@ -1,0 +1,29 @@
+# dbt project: Bronze (Iceberg) -> Silver (DuckLake). Gold is added in Phase 3.
+# Connections are in profiles.yml; run with `make dbt ARGS="..."`.
+name: ga_lakehouse
+version: "1.0.0"
+profile: ga_lakehouse
+config-version: 2
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+models:
+  ga_lakehouse:
+    # Staging: the only models that read Bronze. Ephemeral, so they are inlined
+    # into the models that use them and never stored.
+    staging:
+      +materialized: ephemeral
+    # Silver is rebuilt one day at a time with dbt's microbatch strategy: each
+    # batch deletes one session_date and inserts it again, and dbt filters every
+    # input (Bronze via staging, slv_hits for products) to that day.
+    # Always pass the days: --event-time-start / --event-time-end. Without them
+    # dbt uses the clock and builds the days before today (decision 22).
+    silver:
+      +materialized: incremental
+      +incremental_strategy: microbatch
+      +event_time: session_date
+      +begin: "2016-10-01"
+      +batch_size: day
+      +on_schema_change: fail

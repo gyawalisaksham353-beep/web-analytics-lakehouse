@@ -1,0 +1,15 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: Iceberg tables loaded by the ingest_ga DAG (Lakekeeper catalog, warehouse bronze).
+    database: bronze
+    schema: ga
+    tables:
+      - name: sessions
+        config:
+          event_time: date
+        description: >
+          One row per GA session as exported by BigQuery, nesting kept. `date` is a DATE
+          (US Pacific day), `date_raw` the original text; `_ingested_at`, `_source_table`
+          and `_batch_id` describe the load.

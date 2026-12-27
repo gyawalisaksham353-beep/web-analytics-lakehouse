@@ -27,7 +27,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
     AIRFLOW__API_AUTH__JWT_ISSUER: airflow
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
-    # Settings of the `ingestion` package.
+    # Settings of the `ingestion` and `transformation` packages.
     PYTHONPATH: /opt/airflow
     GCP_PROJECT: ${GCP_PROJECT:?set in .env}
     GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/gcp/adc.json
@@ -37,9 +37,20 @@ x-airflow-common: &airflow-common
     S3_ENDPOINT: http://minio:9000
     MINIO_INGEST_USER: ${MINIO_INGEST_USER:?set in .env}
     MINIO_INGEST_PASSWORD: ${MINIO_INGEST_PASSWORD:?set in .env}
+    # Settings of the dbt project (Silver; Gold added in Phase 3).
+    MINIO_TRANSFORM_USER: ${MINIO_TRANSFORM_USER:?set in .env}
+    MINIO_TRANSFORM_PASSWORD: ${MINIO_TRANSFORM_PASSWORD:?set in .env}
+    DUCKLAKE_SILVER_DB_PASSWORD: ${DUCKLAKE_SILVER_DB_PASSWORD:?set in .env}
+    DBT_PROJECT_DIR: /opt/airflow/dbt
+    DBT_PROFILES_DIR: /opt/airflow/dbt
+    # The project is mounted read only; dbt writes its artifacts and logs here.
+    DBT_TARGET_PATH: /tmp/dbt/target
+    DBT_LOG_PATH: /tmp/dbt/logs
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./ingestion:/opt/airflow/ingestion:ro
+    - ./transformation:/opt/airflow/transformation:ro
+    - ./dbt:/opt/airflow/dbt:ro
     # Your Google login. If the file is missing, startup fails with a clear error.
     - type: bind
       source: ${HOME}/.config/gcloud/application_default_credentials.json

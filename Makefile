@@ -1,6 +1,6 @@
 # Run `make help` to list the commands.
 .DEFAULT_GOAL := help
-.PHONY: help venv env up down ps logs bootstrap load test check-dags lint scan
+.PHONY: help venv env up down ps logs bootstrap load dbt test check-dags lint scan
 
 PYTHON   := .venv/bin/python
 AIRFLOW  := docker compose exec -T airflow-scheduler airflow
@@ -49,6 +49,9 @@ load: ## Load dates into Bronze: DATE=2016-11-25, or FROM=2016-11-25 TO=2016-12-
 	@$(AIRFLOW) backfill create --dag-id ingest_ga --from-date $(FROM) --to-date $(TO) \
 	  --reprocess-behavior completed --max-active-runs 2 >/dev/null
 	@echo "Loading $(FROM) to $(TO). Follow the runs in the Airflow UI."
+
+dbt: ## Run dbt in Airflow: make dbt ARGS="build --select silver"
+	@docker compose exec -T airflow-scheduler dbt $(ARGS)
 
 # --- Checks ---
 

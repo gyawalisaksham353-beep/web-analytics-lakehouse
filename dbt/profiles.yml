@@ -1,0 +1,55 @@
+# Connections for dbt-duckdb. Every secret comes from the environment
+# (docker-compose.yml, values in .env); no password appears in an ATTACH string,
+# so none reaches dbt's logs.
+ga_lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ":memory:"        # working engine only; all data lives in the catalogs below
+      database: silver         # models are written to the Silver DuckLake catalog
+      schema: main
+      threads: 1               # one writer; raise after measuring memory (7 GB host)
+      extensions: [httpfs, iceberg, avro, postgres, ducklake]   # preinstalled in the image
+
+      secrets:
+        # Postgres login of the Silver DuckLake catalog (database ducklake_silver).
+        - type: postgres
+          name: pg_silver
+          host: postgres
+          port: "5432"
+          database: ducklake_silver
+          user: ducklake_silver
+          password: "{{ env_var('DUCKLAKE_SILVER_DB_PASSWORD') }}"
+        # The Silver catalog: metadata in Postgres (via pg_silver), files in object storage.
+        - type: ducklake
+          name: lake_silver
+          metadata_path: ""
+          data_path: s3://lakehouse/silver/
+          metadata_parameters:
+            TYPE: postgres
+            SECRET: pg_silver
+        # Storage login for Silver files only. Bronze files are read with temporary
+        # credentials that Lakekeeper hands out, so this secret is scoped to silver/.
+        - type: s3
+          name: s3_transform
+          key_id: "{{ env_var('MINIO_TRANSFORM_USER') }}"
+          secret: "{{ env_var('MINIO_TRANSFORM_PASSWORD') }}"
+          endpoint: minio:9000
+          url_style: path
+          use_ssl: "false"
+          region: local-01
+          scope: s3://lakehouse/silver/
+
+      attach:
+        # Bronze: Iceberg tables through the Lakekeeper REST catalog. Read only.
+        - path: bronze
+          alias: bronze
+          read_only: true
+          options:
+            type: iceberg
+            endpoint: http://lakekeeper:8181/catalog
+            authorization_type: none
+        # Silver: DuckLake catalog defined by the secret lake_silver.
+        - path: ducklake:lake_silver
+          alias: silver
