@@ -32,8 +32,8 @@ class FakeBigQuery:
     def count_rows(self, _client, table: str) -> int:
         return self.reported_rows.get(table, self.tables[table].num_rows)
 
-    def read_table(self, _client, table: str) -> pa.Table:
-        return self.tables[table]
+    def read_date(self, _client, date: dt.date) -> pa.Table:
+        return self.tables[source.table_id(date)]
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def bigquery(monkeypatch) -> FakeBigQuery:
     fake = FakeBigQuery()
     monkeypatch.setattr(source, "connect", lambda _project: None)
     monkeypatch.setattr(source, "count_rows", fake.count_rows)
-    monkeypatch.setattr(source, "read_table", fake.read_table)
+    monkeypatch.setattr(source, "read_date", fake.read_date)
     return fake
 
 

@@ -56,7 +56,7 @@ def extract(partition_date: dt.date, settings: Settings) -> Extracted:
     client = source.connect(settings.gcp_project)
     table_id = source.table_id(partition_date)
     expected = source.count_rows(client, table_id)
-    rows = source.read_table(client, table_id)
+    rows = source.read_date(client, partition_date)
     if rows.num_rows != expected:
         raise RowCountMismatchError(f"{table_id}: has {expected} rows, read {rows.num_rows}")
 
