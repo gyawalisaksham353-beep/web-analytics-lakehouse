@@ -27,7 +27,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
     AIRFLOW__API_AUTH__JWT_ISSUER: airflow
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
-    # Settings of the `ingestion` package.
+    # Settings of the `ingestion` and `transformation` packages.
     PYTHONPATH: /opt/airflow
     GCP_PROJECT: ${GCP_PROJECT:?set in .env}
     GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/gcp/adc.json
@@ -49,6 +49,7 @@ x-airflow-common: &airflow-common
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./ingestion:/opt/airflow/ingestion:ro
+    - ./transformation:/opt/airflow/transformation:ro
     - ./dbt:/opt/airflow/dbt:ro
     # Your Google login. If the file is missing, startup fails with a clear error.
     - type: bind
