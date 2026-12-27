@@ -24,7 +24,7 @@ select = ["E", "F", "I", "B", "UP", "S", "N", "SIM"]
 "**/tests/**" = ["S101"]
 
 [tool.pytest.ini_options]
-testpaths = ["ingestion/tests"]
+testpaths = ["ingestion/tests", "transformation/tests"]
 pythonpath = ["."]
 # Expected: the first load of a date has no old rows to delete.
 filterwarnings = ["ignore:Delete operation did not match any records"]

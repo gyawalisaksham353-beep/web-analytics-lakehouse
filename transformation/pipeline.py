@@ -1,0 +1,251 @@
+"""The three steps that rebuild Silver from Bronze (decision 19).
+
+    plan     compare Bronze with the control table, pick the dates to rebuild
+    build    dbt run per range, dbt test once; restore dates that failed
+    record   write one control row per built date
+
+A date that fails keeps its last good rows: they are copied back from the
+DuckLake snapshot taken before the build (time travel). Other dates are published.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import subprocess
+from pathlib import Path
+
+import duckdb
+
+from transformation import planning
+from transformation.planning import ControlRow
+
+log = logging.getLogger(__name__)
+
+CONTROL_TABLE = "silver.ops.silver_build_control"
+SILVER_TABLES = ("silver.main.slv_sessions", "silver.main.slv_hits", "silver.main.slv_hit_products")
+BRONZE_AUDIT_TABLE = "bronze.ga.ingest_audit"
+
+
+# --- Connections ---
+
+
+def _quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def connect() -> duckdb.DuckDBPyConnection:
+    """Open Bronze (read only) and Silver, as dbt/profiles.yml does."""
+    con = duckdb.connect()
+    for extension in ("httpfs", "iceberg", "avro", "postgres", "ducklake"):
+        con.load_extension(extension)  # preinstalled in the image
+    env = os.environ
+    # Secrets come from the environment; CREATE SECRET takes no parameters.
+    con.execute(
+        "CREATE SECRET pg_silver (TYPE postgres, HOST 'postgres', PORT 5432, "
+        "DATABASE 'ducklake_silver', USER 'ducklake_silver', "
+        f"PASSWORD {_quote(env['DUCKLAKE_SILVER_DB_PASSWORD'])})"
+    )
+    con.execute(
+        "CREATE SECRET lake_silver (TYPE ducklake, METADATA_PATH '', "
+        "DATA_PATH 's3://lakehouse/silver/', "
+        "METADATA_PARAMETERS MAP {'TYPE': 'postgres', 'SECRET': 'pg_silver'})"
+    )
+    con.execute(
+        "CREATE SECRET s3_transform (TYPE s3, "
+        f"KEY_ID {_quote(env['MINIO_TRANSFORM_USER'])}, "
+        f"SECRET {_quote(env['MINIO_TRANSFORM_PASSWORD'])}, "
+        "ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, REGION 'local-01', "
+        "SCOPE 's3://lakehouse/silver/')"
+    )
+    con.execute(
+        "ATTACH 'bronze' AS bronze (TYPE iceberg, "
+        "ENDPOINT 'http://lakekeeper:8181/catalog', AUTHORIZATION_TYPE 'none', READ_ONLY)"
+    )
+    con.execute("ATTACH 'ducklake:lake_silver' AS silver")
+    return con
+
+
+# --- State ---
+
+
+def bronze_fingerprints(con: duckdb.DuckDBPyConnection) -> dict[dt.date, str | None]:
+    """Per Bronze date: the time of its latest audit, or None if that audit failed.
+
+    Every load is followed by an audit, so a reload gives a new time. The batch ID
+    is not enough: a rerun of the same Airflow run reuses it.
+    """
+    rows = con.execute(
+        f"""
+        SELECT load_date, status, audited_at
+        FROM {BRONZE_AUDIT_TABLE}
+        QUALIFY row_number() OVER (PARTITION BY load_date ORDER BY audited_at DESC) = 1
+        """  # noqa: S608 - table name is a constant
+    ).fetchall()
+    return {
+        date: audited_at.isoformat() if status == "ok" else None
+        for date, status, audited_at in rows
+    }
+
+
+def ensure_control_table(con: duckdb.DuckDBPyConnection) -> None:
+    con.execute("CREATE SCHEMA IF NOT EXISTS silver.ops")
+    con.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {CONTROL_TABLE} (
+            session_date       DATE        NOT NULL,
+            bronze_fingerprint VARCHAR     NOT NULL,  -- latest Bronze audit time
+            model_version      VARCHAR     NOT NULL,  -- hash of the Silver dbt files
+            status             VARCHAR     NOT NULL,  -- published or failed
+            run_id             VARCHAR     NOT NULL,  -- Airflow run that built it
+            built_at           TIMESTAMPTZ NOT NULL,
+            message            VARCHAR
+        )
+        """
+    )
+
+
+def control_rows(con: duckdb.DuckDBPyConnection) -> dict[dt.date, ControlRow]:
+    rows = con.execute(
+        f"SELECT session_date, bronze_fingerprint, model_version, status FROM {CONTROL_TABLE}"  # noqa: S608
+    ).fetchall()
+    return {
+        date: ControlRow(fingerprint, version, status)
+        for date, fingerprint, version, status in rows
+    }
+
+
+def current_snapshot(con: duckdb.DuckDBPyConnection) -> int:
+    return con.execute("SELECT * FROM ducklake_current_snapshot('silver')").fetchone()[0]
+
+
+# --- Steps ---
+
+
+def plan(project_dir: Path) -> dict:
+    """Pick the dates to rebuild. Returns plain data, for Airflow to pass on."""
+    con = connect()
+    ensure_control_table(con)
+    bronze = bronze_fingerprints(con)
+    control = control_rows(con)
+    version = planning.model_version(project_dir)
+
+    reasons = planning.dates_to_build(bronze, control, version)
+    result = {
+        "model_version": version,
+        # Restore point if a date fails. Taken here, so a retried build still
+        # restores to the state before the first attempt.
+        "snapshot": current_snapshot(con),
+        "dates": {str(d): {"fingerprint": bronze[d], "reason": r} for d, r in reasons.items()},
+        "ranges": [[str(a), str(b)] for a, b in planning.to_ranges(reasons)],
+        "held_back": [str(d) for d in planning.held_back(bronze, control, reasons)],
+    }
+    counts: dict[str, int] = {}
+    for reason in reasons.values():
+        counts[reason] = counts.get(reason, 0) + 1
+    log.info(
+        "plan: %d of %d Bronze dates to build %s, ranges %s, held back %s",
+        len(reasons),
+        len(bronze),
+        counts,
+        result["ranges"],
+        result["held_back"],
+    )
+    return result
+
+
+def build(planned: dict) -> dict[str, str]:
+    """Build the planned dates and test Silver. Returns {date: error} for failed dates.
+
+    dbt tests read whole tables and cannot say which date broke them, so a test
+    failure fails every date built in this run. A normal run builds one date.
+    """
+    failed: dict[str, str] = {}
+    built: list[str] = []
+    for start, end in planned["ranges"]:
+        dates = _days(start, end)
+        if run_dbt(["run", *_window(start, end)]):
+            built += dates
+        else:
+            failed.update(dict.fromkeys(dates, f"dbt run failed for {start}..{end}"))
+    if built:
+        held = planned["held_back"] + sorted(failed)
+        if not run_dbt(["test", "--vars", json.dumps({"held_back_dates": held})]):
+            failed.update(dict.fromkeys(built, "dbt test failed"))
+
+    if failed:
+        snapshot = planned["snapshot"]
+        restore(connect(), sorted(failed), snapshot)
+        failed = {d: f"{msg}; kept rows of snapshot {snapshot}" for d, msg in failed.items()}
+    log.info("build: %d published, %d failed", len(planned["dates"]) - len(failed), len(failed))
+    return failed
+
+
+def record(planned: dict, failed: dict[str, str], run_id: str) -> None:
+    """Write one control row per planned date, in one commit."""
+    built_at = dt.datetime.now(dt.UTC)
+    rows = [
+        (
+            date,
+            info["fingerprint"],
+            planned["model_version"],
+            planning.FAILED if date in failed else planning.PUBLISHED,
+            run_id,
+            built_at,
+            failed.get(date, info["reason"]),
+        )
+        for date, info in planned["dates"].items()
+    ]
+    if not rows:
+        return
+    con = connect()
+    con.execute("BEGIN")
+    con.execute(
+        f"DELETE FROM {CONTROL_TABLE} WHERE session_date IN (SELECT unnest(?::DATE[]))",  # noqa: S608
+        [[row[0] for row in rows]],
+    )
+    con.executemany(f"INSERT INTO {CONTROL_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?)", rows)  # noqa: S608
+    con.execute("COMMIT")
+    log.info("record: %d control rows written", len(rows))
+
+
+# --- Helpers ---
+
+
+def run_dbt(args: list[str]) -> bool:
+    """Run dbt on the Silver models; True if it succeeded. Output goes to the task log."""
+    command = ["dbt", *args, "--select", "silver"]
+    log.info("running: %s", " ".join(command))
+    result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
+    log.info("%s", result.stdout[-20_000:])  # the end has the summary and errors
+    if result.returncode != 0:
+        log.error("dbt exited with %d: %s", result.returncode, result.stderr[-5_000:])
+    return result.returncode == 0
+
+
+def restore(con: duckdb.DuckDBPyConnection, dates: list[str], snapshot: int) -> None:
+    """Put back the rows these dates had at `snapshot`, in all Silver tables, in one commit."""
+    con.execute("BEGIN")
+    for table in SILVER_TABLES:
+        where = "session_date IN (SELECT unnest(?::DATE[]))"
+        con.execute(f"DELETE FROM {table} WHERE {where}", [dates])  # noqa: S608
+        con.execute(
+            f"INSERT INTO {table} SELECT * FROM {table} AT (VERSION => {int(snapshot)}) "  # noqa: S608
+            f"WHERE {where}",
+            [dates],
+        )
+    con.execute("COMMIT")
+    log.warning("restored %d dates from snapshot %d: %s", len(dates), snapshot, dates)
+
+
+def _days(start: str, end: str) -> list[str]:
+    first, last = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    return [str(first + dt.timedelta(days=i)) for i in range((last - first).days + 1)]
+
+
+def _window(start: str, end: str) -> list[str]:
+    """dbt's window: start included, end excluded, so end + 1 day."""
+    end_excl = dt.date.fromisoformat(end) + dt.timedelta(days=1)
+    return ["--event-time-start", start, "--event-time-end", str(end_excl)]
