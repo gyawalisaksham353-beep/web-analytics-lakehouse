@@ -10,7 +10,7 @@ requires-python = ">=3.12,<3.13"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["spikes/**/.venv", "dbt/target", "dbt/dbt_packages"]
+extend-exclude = ["dbt/target", "dbt/dbt_packages"]
 
 [tool.ruff.lint]
 # E/F: pycodestyle errors + pyflakes (real bugs: unused names, undefined names)
@@ -22,5 +22,9 @@ select = ["E", "F", "I", "B", "UP", "S", "N", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 # Tests use plain `assert` by design.
 "**/tests/**" = ["S101"]
-# Spikes are throwaway experiments; still linted, but asserts are allowed.
-"spikes/**" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["ingestion/tests"]
+pythonpath = ["."]
+# Expected: the first load of a date has no old rows to delete.
+filterwarnings = ["ignore:Delete operation did not match any records"]

@@ -36,14 +36,10 @@ logs/
 *.parquet
 *.avro
 data/
-spikes/**/output/
 
 # Power BI
 **/.pbi/cache.abf
 **/.pbi/localSettings.json
-
-# Airflow local
-airflow/logs/
 
 # OS / editor
 .DS_Store
@@ -51,8 +47,6 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Guide PDF: course material, kept locally as source of truth, never published
-docs/reference/*.pdf
 
 # Private working files stay local. docs/ itself is public (guide §6:
 # architecture, data model, decisions, runbook); only these parts are private.
@@ -61,3 +55,4 @@ CLAUDE.md
 docs/learning/
 docs/reference/
 docs/phase0/
+docs/DECISIONS.md

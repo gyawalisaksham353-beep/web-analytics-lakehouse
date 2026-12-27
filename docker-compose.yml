@@ -1,47 +1,90 @@
-# Web Analytics Lakehouse: local development stack.
+# Local development stack. Settings come from .env (created by `make env`).
 #
-# Services are added one at a time, each verified before the next:
-#   minio      - S3-compatible object storage (Iceberg and DuckLake data files)
-#   postgres   - one server; separate database + owner role per component
-#   lakekeeper - Iceberg REST catalog for Bronze (one-shot migrate, then serve)
-#   airflow-*  - orchestration: init (one-shot), api-server, scheduler, dag-processor
-#   mc         - MinIO admin client, on demand only (profile "tools")
-#
-# All settings come from .env (copy of .env.example with real local values;
-# never committed). Run `make env` to create it.
+#   minio        object storage (Silo, a maintained fork of MinIO)
+#   postgres     one database per component
+#   lakekeeper   Iceberg REST catalog for Bronze
+#   airflow-*    orchestration
+#   mc           storage admin client, run only on demand
 
 name: wal
 
-# Settings shared by every Airflow service (YAML anchor, reused below with <<:).
-# Based on the official Airflow 3.4.1 docker-compose.yaml, slimmed down:
-# LocalExecutor (tasks run as processes of the scheduler) instead of
-# CeleryExecutor, so no Redis, Celery workers or Flower - saves ~1 GB RAM.
+# --- Shared Airflow settings ---
+
+# Every Airflow container. LocalExecutor runs tasks inside the scheduler, so
+# there is no need for Redis or separate workers.
 x-airflow-common: &airflow-common
-  image: apache/airflow:3.4.1-python3.12@sha256:b988b8debfe3aa993395fb5d276547e50c0e4dd38f53ecac457cb38586b8e3e7
-  environment: &airflow-common-env
+  image: wal-airflow:3.4.1-python3.12
+  build: ./docker/airflow
+  user: "${AIRFLOW_UID:-1000}:0"
+  environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?set in .env}@postgres:5432/airflow
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set in .env}
-    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
-    AIRFLOW__API_AUTH__JWT_ISSUER: airflow
-    # Task runners report back to the API server over this URL.
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?set in .env}@postgres:5432/airflow
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
+    AIRFLOW__API_AUTH__JWT_ISSUER: airflow
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Settings of the `ingestion` package.
+    PYTHONPATH: /opt/airflow
+    GCP_PROJECT: ${GCP_PROJECT:?set in .env}
+    GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/gcp/adc.json
+    ICEBERG_CATALOG_URI: http://lakekeeper:8181/catalog
+    LAKEKEEPER_WAREHOUSE: ${LAKEKEEPER_WAREHOUSE:-bronze}
+    LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-lakehouse}
+    S3_ENDPOINT: http://minio:9000
+    MINIO_INGEST_USER: ${MINIO_INGEST_USER:?set in .env}
+    MINIO_INGEST_PASSWORD: ${MINIO_INGEST_PASSWORD:?set in .env}
   volumes:
     - ./airflow/dags:/opt/airflow/dags
-    - ./airflow/logs:/opt/airflow/logs
-  user: "${AIRFLOW_UID:-1000}:0"
-  depends_on: &airflow-common-depends-on
+    - ./ingestion:/opt/airflow/ingestion:ro
+    # Your Google login. If the file is missing, startup fails with a clear error.
+    - type: bind
+      source: ${HOME}/.config/gcloud/application_default_credentials.json
+      target: /opt/airflow/gcp/adc.json
+      read_only: true
+      bind:
+        create_host_path: false
+    # A named volume, because Airflow could not write to a folder made by Docker.
+    - airflow-logs:/opt/airflow/logs
+  depends_on: &airflow-depends-on
     postgres:
       condition: service_healthy
 
+# The Airflow services that keep running.
+x-airflow-service: &airflow-service
+  <<: *airflow-common
+  depends_on:
+    <<: *airflow-depends-on
+    airflow-init:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+x-airflow-healthcheck: &airflow-healthcheck
+  interval: 30s
+  timeout: 10s
+  retries: 5
+  start_period: 30s
+
 services:
+  # --- Storage ---
+
+  # One-shot: lets Silo, which does not run as root, write to a new volume.
+  minio-init:
+    image: &silo-image pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    entrypoint: ["chown", "1000:1000", "/data"]
+    user: "0:0"
+    volumes:
+      - minio-data:/data
+    restart: "no"
+
+  # Silo keeps MinIO's API and setting names, so the service keeps its name too.
   minio:
-    image: wal-minio:RELEASE.2025-10-15T17-29-55Z
-    build: ./docker/minio
+    image: *silo-image
+    command: ["server", "/data", "--console-address", ":9001"]
+    user: "1000:1000"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
@@ -50,29 +93,36 @@ services:
       - "${MINIO_CONSOLE_PORT:-9001}:9001"  # web console
     volumes:
       - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
-  # MinIO admin client, run on demand (profile "tools": `docker compose up`
-  # does not start it). Example:
-  #   docker compose run --rm mc admin info local
-  # The alias "local" is configured from .env through MC_HOST_local, so no
-  # credentials are stored in the image or typed on the command line.
+  # Example: docker compose run --rm mc admin info local
   mc:
-    image: wal-mc:RELEASE.2025-08-13T08-35-41Z
-    build: ./docker/mc
+    image: *silo-image
+    entrypoint: ["mcli"]
     profiles: ["tools"]
+    user: "1000:1000"
     environment:
       MC_HOST_local: http://${MINIO_ROOT_USER:?set in .env}:${MINIO_ROOT_PASSWORD:?set in .env}@minio:9000
     depends_on:
       minio:
         condition: service_healthy
 
+  # --- Databases ---
+
   postgres:
     image: postgres:17.12-bookworm@sha256:73ff6ad13849baed31c40cddafedc540c259970a7217455e7ef0564b5e833708
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set in .env}
-      # Read only by init-databases.sh on first start (empty volume):
+      # Used once, by init-databases.sh, when the volume is created.
       LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:?set in .env}
       DUCKLAKE_SILVER_DB_PASSWORD: ${DUCKLAKE_SILVER_DB_PASSWORD:?set in .env}
       DUCKLAKE_GOLD_DB_PASSWORD: ${DUCKLAKE_GOLD_DB_PASSWORD:?set in .env}
@@ -90,14 +140,17 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # One-shot: creates/updates Lakekeeper's tables in its Postgres database,
-  # then exits. `lakekeeper` only starts after it finished successfully.
+  # --- Iceberg catalog ---
+
+  # One-shot: creates or updates Lakekeeper's own database tables.
   lakekeeper-migrate:
     image: &lakekeeper-image quay.io/lakekeeper/catalog:v0.15.3@sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628
     environment: &lakekeeper-env
       LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_PG_ENCRYPTION_KEY:?set in .env}
       LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
       LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@postgres:5432/lakekeeper
+      # The cache handed out expired storage credentials.
+      LAKEKEEPER__CACHE__STC__ENABLED: "false"
       RUST_LOG: info
     command: ["migrate"]
     restart: "no"
@@ -105,8 +158,6 @@ services:
       postgres:
         condition: service_healthy
 
-  # Iceberg REST catalog for Bronze. Stores table metadata pointers in
-  # Postgres; data and metadata files live in MinIO.
   lakekeeper:
     image: *lakekeeper-image
     environment: *lakekeeper-env
@@ -128,73 +179,48 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # One-shot: migrates the Airflow database and creates the admin user
-  # (handled by the image's entrypoint via the _AIRFLOW_* variables).
+  # --- Orchestration ---
+
+  # One-shot: prepares Airflow's database, the admin user, and the pool that
+  # lets only one task at a time write to Bronze.
   airflow-init:
     <<: *airflow-common
-    command: ["version"]
+    command: ["pools", "set", "bronze_writer", "1", "One writer at a time for Bronze Iceberg tables"]
     environment:
-      <<: *airflow-common-env
+      <<: *airflow-env
       _AIRFLOW_DB_MIGRATE: "true"
       _AIRFLOW_WWW_USER_CREATE: "true"
       _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
       _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set in .env}
     restart: "no"
 
-  # Web UI + REST API + execution API (tasks talk to it). Host port 8081
-  # because 8080 is often taken by other local stacks.
+  # Web UI and API.
   airflow-apiserver:
-    <<: *airflow-common
+    <<: *airflow-service
     command: api-server
     ports:
       - "${AIRFLOW_PORT:-8081}:8080"
     healthcheck:
+      <<: *airflow-healthcheck
       test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    depends_on:
-      <<: *airflow-common-depends-on
-      airflow-init:
-        condition: service_completed_successfully
-    restart: unless-stopped
 
-  # Decides what runs when; with LocalExecutor it also runs the tasks.
+  # Starts runs and executes their tasks.
   airflow-scheduler:
-    <<: *airflow-common
+    <<: *airflow-service
     command: scheduler
     healthcheck:
+      <<: *airflow-healthcheck
       test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    depends_on:
-      <<: *airflow-common-depends-on
-      airflow-init:
-        condition: service_completed_successfully
-    restart: unless-stopped
 
-  # Parses DAG files in airflow/dags and stores them in the database.
+  # Reads the DAG files.
   airflow-dag-processor:
-    <<: *airflow-common
+    <<: *airflow-service
     command: dag-processor
     healthcheck:
+      <<: *airflow-healthcheck
       test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    depends_on:
-      <<: *airflow-common-depends-on
-      airflow-init:
-        condition: service_completed_successfully
-    restart: unless-stopped
-
-  # No triggerer: it is only needed for deferrable operators, which we do not
-  # use yet. Asset-triggered DAGs are scheduled by the scheduler itself.
 
 volumes:
   minio-data:
   postgres-data:
+  airflow-logs:

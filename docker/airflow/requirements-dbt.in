@@ -1,0 +1,5 @@
+# dbt environment (separate venv /opt/dbt-venv inside the Airflow image).
+# Top-level pins; the full resolved set is in requirements-dbt.lock.
+dbt-core==1.11.17
+dbt-duckdb==1.11.1
+duckdb==1.5.5
