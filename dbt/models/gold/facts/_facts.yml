@@ -1,0 +1,337 @@
+version: 2
+
+models:
+  - name: fct_sessions
+    description: >
+      One row per GA session per date. Session numbers come from GA's totals; the four
+      reached_ flags come from the session's hits and are independent (shoppers skip steps).
+      Revenue here is the official revenue.
+    columns:
+      - name: session_key
+        description: md5 of full_visitor_id, visit_id and session_date. Primary key.
+        data_tests: [unique, not_null]
+      - name: session_date
+        description: The session's day (GA property time zone).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: visitor_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_visitor')
+                field: visitor_key
+      - name: channel_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channel')
+                field: channel_key
+      - name: device_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_device')
+                field: device_key
+      - name: geography_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_geography')
+                field: geography_key
+      - name: landing_page_key
+        description: Page of the entrance hit; Unknown when the session has none.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_page')
+                field: page_key
+      - name: visits
+        description: GA's visit flag; Sessions = count of rows where visits = 1.
+      - name: hits
+        description: Hits in the session (GA total).
+      - name: pageviews
+        description: Page views in the session (GA total).
+      - name: time_on_site_seconds
+        description: Seconds on site (GA total); 0 for single-hit sessions.
+      - name: is_bounce
+        description: GA counted the session as a bounce.
+      - name: is_new_visit
+        description: GA's first-visit flag (knows visits before the window).
+      - name: transactions
+        description: Paid purchases in the session (GA total).
+      - name: revenue_usd
+        description: Session revenue in USD incl. tax and shipping (totals.totalTransactionRevenue). The official revenue.
+      - name: reached_product_view
+        description: The session has a product detail view (action code 2).
+      - name: reached_cart
+        description: The session has an add to cart (action code 3).
+      - name: reached_checkout
+        description: The session has a checkout step (action code 5).
+      - name: reached_purchase
+        description: The session has a paid purchase hit.
+
+  - name: fct_hits
+    description: One row per hit (page view or event) of a session.
+    columns:
+      - name: hit_key
+        description: md5 of session_key and hit_number. Primary key.
+        data_tests: [unique, not_null]
+      - name: session_key
+        description: The session the row belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_sessions')
+                field: session_key
+      - name: session_date
+        description: The session's day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: visitor_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_visitor')
+                field: visitor_key
+      - name: channel_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channel')
+                field: channel_key
+      - name: device_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_device')
+                field: device_key
+      - name: geography_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_geography')
+                field: geography_key
+      - name: page_key
+        description: Page of the hit (events have one too).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_page')
+                field: page_key
+      - name: ecommerce_action_key
+        description: Product action of the hit; code 0 when none.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_ecommerce_action')
+                field: ecommerce_action_key
+      - name: hit_number
+        description: Order of the hit in the session.
+      - name: hit_time_ms
+        description: Milliseconds since the session started.
+      - name: hit_type
+        description: PAGE or EVENT.
+      - name: is_pageview
+        description: The hit is a page view.
+      - name: is_entrance
+        description: First page of the session.
+      - name: is_exit
+        description: Last page of the session.
+      - name: is_interaction
+        description: GA counts the hit as an interaction.
+
+  - name: fct_product_events
+    description: >
+      One row per product in one product action. Leaves out list impressions (shown, not viewed)
+      and the duplicate copy of each purchase (GA records a purchase on two hits; the copy has
+      0 units and no revenue), so counting Purchase rows counts real purchases.
+    columns:
+      - name: product_event_key
+        description: Silver's product_key (hit and product position). Primary key.
+        data_tests: [unique, not_null]
+      - name: hit_key
+        description: The hit the row belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_hits')
+                field: hit_key
+      - name: session_key
+        description: The session the row belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_sessions')
+                field: session_key
+      - name: session_date
+        description: The session's day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: visitor_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_visitor')
+                field: visitor_key
+      - name: channel_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channel')
+                field: channel_key
+      - name: device_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_device')
+                field: device_key
+      - name: geography_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_geography')
+                field: geography_key
+      - name: product_key
+        description: The product.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_key
+      - name: ecommerce_action_key
+        description: The product action.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_ecommerce_action')
+                field: ecommerce_action_key
+      - name: page_key
+        description: Page of the hit.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_page')
+                field: page_key
+      - name: list_category
+        description: The product category as recorded on this row, i.e. the shop section it appeared in.
+      - name: quantity
+        description: Units in this action. Add-to-cart values include typed-in nonsense; count add to cart as rows, use units for purchases only.
+        data_tests:
+          - purchase_quantity_sane:
+              config:
+                severity: warn
+      - name: price_usd
+        description: Product price in USD.
+      - name: revenue_usd
+        description: Product revenue in USD; set on purchase rows only.
+
+  - name: fct_transactions
+    description: >
+      One row per paid purchase: a hit with an order ID and revenue. The order ID is not unique
+      (some sessions reuse it for several purchases), so count rows, not distinct order IDs.
+    columns:
+      - name: transaction_key
+        description: The purchase hit's hit_key (session and hit number). Primary key.
+        data_tests: [unique, not_null]
+      - name: transaction_id
+        description: GA's order ID. A label only, not unique.
+        data_tests: [not_null]
+      - name: session_key
+        description: The session the row belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_sessions')
+                field: session_key
+      - name: session_date
+        description: The session's day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: visitor_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_visitor')
+                field: visitor_key
+      - name: channel_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channel')
+                field: channel_key
+      - name: device_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_device')
+                field: device_key
+      - name: geography_key
+        description: From the session.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_geography')
+                field: geography_key
+      - name: revenue_usd
+        description: Order revenue in USD incl. tax and shipping. Differs from session revenue in sessions that reuse an order ID; the official revenue is fct_sessions.revenue_usd.
+      - name: tax_usd
+        description: Tax in USD.
+      - name: shipping_usd
+        description: Shipping in USD.
+      - name: coupon
+        description: Coupon code, if any.
+      - name: product_count
+        description: Number of products on the purchase hit.
