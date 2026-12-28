@@ -1,17 +1,20 @@
-"""The three steps that rebuild Silver from Bronze (decision 19).
+"""The three steps that rebuild Silver and Gold from Bronze.
 
     plan     compare Bronze with the control table, pick the dates to rebuild
-    build    dbt run per range, dbt test once; restore dates that failed
+    build    Silver: dbt run per range, dbt test once; restore dates that failed.
+             Gold: rebuild the dates Silver published, then test Gold.
     record   write one control row per built date
 
-A date that fails keeps its last good rows: they are copied back from the
-DuckLake snapshot taken before the build (time travel). Other dates are published.
+A date whose Silver fails keeps its last good Silver rows: they are copied back from
+the DuckLake snapshot taken before the build (time travel). If Gold fails, Silver
+keeps its new rows (Gold is rebuilt from Silver) and the dates are recorded as
+failed, so the next run builds them again. Gold is not rolled back: rows written by
+a failed Gold step stay readable until the next good run.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 import logging
 import os
 import subprocess
@@ -157,7 +160,7 @@ def plan(project_dir: Path) -> dict:
 
 
 def build(planned: dict) -> dict[str, str]:
-    """Build the planned dates and test Silver. Returns {date: error} for failed dates.
+    """Build the planned dates in Silver, then Gold. Returns {date: error} for failed dates.
 
     dbt tests read whole tables and cannot say which date broke them, so a test
     failure fails every date built in this run. A normal run builds one date.
@@ -166,19 +169,34 @@ def build(planned: dict) -> dict[str, str]:
     built: list[str] = []
     for start, end in planned["ranges"]:
         dates = _days(start, end)
-        if run_dbt(["run", *_window(start, end)]):
+        if run_dbt(["run", "--select", "silver", *_window(start, end)]):
             built += dates
         else:
             failed.update(dict.fromkeys(dates, f"dbt run failed for {start}..{end}"))
     if built:
         held = planned["held_back"] + sorted(failed)
-        if not run_dbt(["test", "--vars", json.dumps({"held_back_dates": held})]):
+        if not run_dbt(planning.silver_test_args(held)):
             failed.update(dict.fromkeys(built, "dbt test failed"))
 
     if failed:
         snapshot = planned["snapshot"]
         restore(connect(), sorted(failed), snapshot)
         failed = {d: f"{msg}; kept rows of snapshot {snapshot}" for d, msg in failed.items()}
+
+    # Gold for the dates Silver published. Not restored on failure: Silver is right,
+    # and the dates are retried next run because they are recorded as failed.
+    published = [d for d in built if d not in failed]
+    for step in planning.gold_steps(
+        [
+            [str(a), str(b)]
+            for a, b in planning.to_ranges(dt.date.fromisoformat(d) for d in published)
+        ]
+    ):
+        if not run_dbt(step):
+            failed.update(
+                dict.fromkeys(published, f"Gold failed at dbt {step[0]}; Silver rows are new")
+            )
+            break
     log.info("build: %d published, %d failed", len(planned["dates"]) - len(failed), len(failed))
     return failed
 
@@ -215,8 +233,8 @@ def record(planned: dict, failed: dict[str, str], run_id: str) -> None:
 
 
 def run_dbt(args: list[str]) -> bool:
-    """Run dbt on the Silver models; True if it succeeded. Output goes to the task log."""
-    command = ["dbt", *args, "--select", "silver"]
+    """Run dbt with these arguments; True if it succeeded. Output goes to the task log."""
+    command = ["dbt", *args]
     log.info("running: %s", " ".join(command))
     result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
     log.info("%s", result.stdout[-20_000:])  # the end has the summary and errors
