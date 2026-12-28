@@ -187,11 +187,73 @@ window, 1 Oct 2016 – 31 Jan 2017 (355,296 sessions). Status as of 2026-12-26.
 
 ---
 
-## Under discussion (not decided yet)
+## Gold (built 2026-12-27)
 
-- **Control table for Silver builds (decision 19).** Proposal: drop it and decide which days are outdated from
-  the Bronze batch ID that every Silver row already stores. Simpler, and still matches the guide.
-- **Gold model.** Ideas to raise with the mentor before building Gold:
-  - keep "products shown in a list" apart from real product actions: 392,776 of 423,859 product rows (93%)
-    are list impressions over 8 days
-  - how to handle products that appear under several categories: 459 of 905 products over 8 days
+Measured on 4 months (2016-10-01 to 2017-01-31). The full model is in
+`docs/03_DATA_MODEL_AND_DICTIONARY.md`.
+
+### 11. Changed: a product's category is its most frequent real shop section, not its latest
+
+- **Guide:** `dim_product` takes the product's latest category.
+- **We do:** take the first folder after `Home/`, keep it only if it is a real category (a small seed list,
+  which also merges near-duplicates such as Backpacks into Bags), and give each product its most frequent
+  value. The category as recorded stays on every product event row as `list_category`.
+- **Why:** GA records the shop section the product was **shown in**, not what it is. 958 of the 1,210 products
+  with real actions (not just impressions) show more than one section on those rows; one T-shirt appears under 7. Some values are not categories at all:
+  page template text (`${escCatTitle}`, 21,711 rows) and brand sections ("Shop by Brand", "YouTube").
+  "Latest" would pick one of these at random.
+- **Checked:** 8 categories plus Unknown. The 427 Unknown products carry $1,144.97 of revenue (0.2%) and are
+  almost all seen only in list impressions. Apparel $198,804.80, Office $94,449.74, Drinkware $84,065.24.
+- **The guide's way is better when:** the shop sends a real product category (for example from a product
+  catalogue) instead of the page section.
+
+### 12. Changed: no brand column in `dim_product`
+
+- **Guide:** `dim_product` has latest name, category and brand.
+- **We do:** leave brand out.
+- **Why:** `productBrand` is Unknown on effectively every row, so the column would only hold "Unknown".
+- **Checked:** brand Unknown share 1.000 over 5,277,338 product rows.
+- **The guide's way is better when:** the source fills the brand.
+
+### 13. Added: four funnel flags on every session
+
+- **Guide:** a daily funnel mart; no session-level flags.
+- **We do:** `fct_sessions` has `reached_product_view`, `reached_cart`, `reached_checkout`,
+  `reached_purchase`, and the funnel mart sums them.
+- **Why:** the funnel question and cart abandonment become simple counts, and the mart, the Ossie model and
+  the AI analyst use one definition. Steps are independent because shoppers skip steps.
+- **Checked:** 41,248 / 15,997 / 7,574 / 3,883 sessions. 1,212 added to cart without a product view, 499 bought
+  without an add to cart, 3 bought without checkout. The mart reconciles with the fact per day.
+- **The guide's way is better when:** storage per session matters more than query simplicity.
+
+### 14. Added: impressions and duplicate purchase rows are left out of product events, and impressions are counted per day
+
+- **Guide:** exclude impressions from funnel and revenue measures.
+- **We do:** leave impressions **and** the duplicate copy of each purchase out of `fct_product_events`, and add
+  a daily impression count per product to `agg_product_daily`.
+- **Why:** GA records each purchase on two hits; the copy repeats the products with 0 units and no revenue.
+  Kept, it would double every count of purchase rows. The impression count keeps "shown often, rarely
+  clicked" answerable without a 4.9 million row table.
+- **Checked:** 4,876,639 impressions and 12,237 duplicate rows (all 0 units, no revenue) left out; 388,462 rows
+  remain; 11,935 purchase rows, as in Silver. Add-to-cart quantities include typed-in nonsense (up to
+  8,965,435,435), so add to cart is counted in rows.
+- **The guide's way is better when:** never for the duplicates; impressions could get their own fact table
+  if someone needs them per session.
+
+### 15. Interpreted: `dim_date` is keyed by the date itself
+
+- **Guide:** deterministic surrogate keys for every dimension.
+- **We do:** md5 keys for every dimension except `dim_date`, which uses the date.
+- **Why:** a date is already stable and readable, and Power BI's "mark as date table" needs a date column.
+- **Checked:** 123 contiguous days; every fact date has a `dim_date` row (relationships tests pass).
+- **The guide's way is better when:** a warehouse needs a key for "unknown date"; we have none.
+
+### 16. Added: a control table decides which days to rebuild (decision 19)
+
+- **Guide:** `transform` builds every Bronze date not yet built (one of its two options).
+- **We do:** exactly that, with a control table: one row per day with the Bronze load time and a hash of the
+  dbt files. A day is rebuilt when it is new, reloaded, built with older dbt files, or failed. A day whose
+  Silver tests fail keeps its last good rows. Gold is rebuilt for the days Silver published.
+- **Checked:** see the control table proofs in the README and decision 19.
+- **The guide's way is better when:** the second option (pause during backfill, run once) is enough.
+
