@@ -27,6 +27,7 @@ select
     {{ clean_label('trafficSource.medium') }}               as traffic_medium,
     {{ clean_label('trafficSource.campaign') }}             as campaign,
     {{ clean_label('trafficSource.keyword') }}              as keyword,
+    {{ clean_label('trafficSource.adContent') }}            as ad_content,
     {{ clean_label('trafficSource.referralPath') }}         as referral_path,
     coalesce(trafficSource.isTrueDirect, false)             as is_true_direct,
 

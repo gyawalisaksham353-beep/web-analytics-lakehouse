@@ -37,10 +37,11 @@ x-airflow-common: &airflow-common
     S3_ENDPOINT: http://minio:9000
     MINIO_INGEST_USER: ${MINIO_INGEST_USER:?set in .env}
     MINIO_INGEST_PASSWORD: ${MINIO_INGEST_PASSWORD:?set in .env}
-    # Settings of the dbt project (Silver; Gold added in Phase 3).
+    # Settings of the dbt project (Silver and Gold).
     MINIO_TRANSFORM_USER: ${MINIO_TRANSFORM_USER:?set in .env}
     MINIO_TRANSFORM_PASSWORD: ${MINIO_TRANSFORM_PASSWORD:?set in .env}
     DUCKLAKE_SILVER_DB_PASSWORD: ${DUCKLAKE_SILVER_DB_PASSWORD:?set in .env}
+    DUCKLAKE_GOLD_DB_PASSWORD: ${DUCKLAKE_GOLD_DB_PASSWORD:?set in .env}
     DBT_PROJECT_DIR: /opt/airflow/dbt
     DBT_PROFILES_DIR: /opt/airflow/dbt
     # The project is mounted read only; dbt writes its artifacts and logs here.

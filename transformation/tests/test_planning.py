@@ -9,8 +9,10 @@ from transformation.planning import (
     PUBLISHED,
     ControlRow,
     dates_to_build,
+    gold_steps,
     held_back,
     model_version,
+    silver_test_args,
     to_ranges,
 )
 
@@ -120,10 +122,68 @@ def test_model_version_changes_with_silver_config(project):
     assert model_version(project) != before
 
 
-def test_model_version_ignores_tests_and_gold(project):
+def test_model_version_ignores_tests(project):
     before = model_version(project)
     (project / "tests/assert_new.sql").write_text("select 1 where false")
-    gold = project / "models/gold"
-    gold.mkdir()
-    (gold / "gld_example.sql").write_text("select 1")
     assert model_version(project) == before
+
+
+def test_model_version_changes_with_gold_sql(project):
+    before = model_version(project)
+    model = project / "models/gold/facts/fct_sessions.sql"
+    model.write_text(model.read_text() + "\n-- changed\n")
+    assert model_version(project) != before
+
+
+def test_model_version_changes_with_seed(project):
+    before = model_version(project)
+    seed = project / "seeds/product_category_map.csv"
+    seed.write_text(seed.read_text() + "Notebooks & Journals,Office\n")
+    assert model_version(project) != before
+
+
+# --- gold_steps ---
+
+
+def test_gold_steps_build_dimensions_whole_then_facts_per_range_then_test():
+    steps = gold_steps([["2016-11-25", "2016-11-25"], ["2016-11-28", "2016-11-30"]])
+    assert steps == [
+        ["seed", "--select", "path:seeds"],
+        ["run", "--select", "path:models/gold/dimensions"],
+        [
+            "run",
+            "--select",
+            "path:models/gold/facts",
+            "path:models/gold/marts",
+            "--event-time-start",
+            "2016-11-25",
+            "--event-time-end",
+            "2016-11-26",
+        ],
+        [
+            "run",
+            "--select",
+            "path:models/gold/facts",
+            "path:models/gold/marts",
+            "--event-time-start",
+            "2016-11-28",
+            "--event-time-end",
+            "2016-12-01",
+        ],
+        ["test", "--select", "path:models/gold"],
+    ]
+
+
+def test_gold_steps_without_dates_do_nothing():
+    assert gold_steps([]) == []
+
+
+# --- silver_test_args ---
+
+
+def test_silver_tests_leave_out_gold_tests_that_read_silver():
+    # Gold tests that also read Silver must not run before Gold is rebuilt:
+    # "buildable" keeps only tests whose every parent is Silver or upstream of it.
+    args = silver_test_args(["2016-11-25"])
+    assert args[:5] == ["test", "--select", "silver", "--indirect-selection", "buildable"]
+    assert args[5:] == ["--vars", '{"held_back_dates": ["2016-11-25"]}']

@@ -56,3 +56,8 @@ docs/learning/
 docs/reference/
 docs/phase0/
 docs/DECISIONS.md
+
+# Test fixture: a one-day sample of the public GA data, used by CI
+!dbt/fixtures/*.parquet
+.dbt-venv/
+dbt/.user.yml

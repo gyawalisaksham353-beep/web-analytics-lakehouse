@@ -1,6 +1,6 @@
 # Run `make help` to list the commands.
 .DEFAULT_GOAL := help
-.PHONY: help venv env up down ps logs bootstrap load dbt test check-dags lint scan
+.PHONY: help venv env up down ps logs bootstrap load dbt evidence test check-dags lint scan
 
 PYTHON   := .venv/bin/python
 AIRFLOW  := docker compose exec -T airflow-scheduler airflow
@@ -52,6 +52,9 @@ load: ## Load dates into Bronze: DATE=2016-11-25, or FROM=2016-11-25 TO=2016-12-
 
 dbt: ## Run dbt in Airflow: make dbt ARGS="build --select silver"
 	@docker compose exec -T airflow-scheduler dbt $(ARGS)
+
+evidence: ## Print Iceberg evidence: partition pruning, schema versions, time travel (read only)
+	@docker compose exec -T -w /opt/airflow airflow-scheduler python - < scripts/show_evidence.py
 
 # --- Checks ---
 

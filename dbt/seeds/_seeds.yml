@@ -1,0 +1,15 @@
+version: 2
+
+seeds:
+  - name: ecommerce_actions
+    description: GA's documented product action codes (hits.eCommerceAction.action_type). Source of dim_ecommerce_action.
+    config:
+      column_types: {action_code: varchar, action_name: varchar, funnel_step: integer}
+  - name: product_category_map
+    description: >
+      Allow-list of real product categories. GA's product category is the shop section a
+      product was shown in; only the first folder after Home/ is used, and only values listed
+      here count (template text such as ${escCatTitle} and brand sections do not). Near
+      duplicates are merged, e.g. Backpacks to Bags.
+    config:
+      column_types: {raw_category: varchar, category: varchar}

@@ -1,0 +1,152 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: One row per calendar day of the window (2016-10-01 to 2017-01-31), generated, so days without visits appear too. Keyed by the date itself.
+    columns:
+      - name: date
+        description: The day (GA property time zone). Key and business key; facts join on session_date.
+        data_tests: [unique, not_null]
+      - name: day_of_week
+        description: Monday … Sunday.
+      - name: day_of_week_number
+        description: 1 = Monday … 7 = Sunday, for sorting.
+      - name: iso_week
+        description: ISO week number.
+      - name: month_start
+        description: First day of the month; month-over-month compares these.
+      - name: month_name
+        description: Month and year, e.g. November 2016.
+      - name: quarter
+        description: Quarter, 1–4.
+      - name: year
+        description: Calendar year.
+      - name: is_weekend
+        description: Saturday or Sunday.
+
+  - name: dim_channel
+    description: One row per traffic combination (GA channel label, source, medium, campaign, keyword, ad content), plus the Unknown member.
+    columns:
+      - name: channel_key
+        description: md5 of the six columns below (macro channel_key).
+        data_tests: [unique, not_null, one_unknown_row]
+      - name: channel_grouping
+        description: GA's channel label (channelGrouping); the main slice for channel questions.
+      - name: source
+        description: Traffic source, e.g. google, (direct).
+      - name: medium
+        description: Traffic medium, e.g. organic, cpc; (none) on most rows.
+      - name: campaign
+        description: Campaign name; almost always Unknown.
+      - name: keyword
+        description: Search keyword; almost always Unknown.
+      - name: ad_content
+        description: Ad text of a paid click (trafficSource.adContent); Unknown on 99% of sessions.
+      - name: is_paid
+        description: True for the Paid Search and Display channels. Uses the label because medium is (none) for most Paid Search sessions.
+
+  - name: dim_device
+    description: One row per device combination (category, browser, operating system), plus the Unknown member.
+    columns:
+      - name: device_key
+        description: md5 of category, browser and OS (macro device_key).
+        data_tests: [unique, not_null, one_unknown_row]
+      - name: device_category
+        description: desktop, mobile or tablet.
+      - name: browser
+        description: Browser name.
+      - name: operating_system
+        description: Operating system.
+      - name: is_mobile
+        description: GA's own flag; true for phones and tablets. Disagrees with device_category on about 100 sessions, kept as given.
+
+  - name: dim_geography
+    description: One row per location (continent to city), plus the Unknown member.
+    columns:
+      - name: geography_key
+        description: md5 of the six columns below (macro geography_key).
+        data_tests: [unique, not_null, one_unknown_row]
+      - name: continent
+        description: Continent.
+      - name: sub_continent
+        description: Sub-continent, e.g. Western Europe.
+      - name: country
+        description: Country; the level reports use.
+      - name: region
+        description: Region or state; mostly Unknown.
+      - name: metro
+        description: Metro area; mostly Unknown.
+      - name: city
+        description: City; more than half Unknown, do not report by city.
+
+  - name: dim_visitor
+    description: One row per visitor (fullVisitorId), computed over the visitor's sessions in the window, plus the Unknown member.
+    columns:
+      - name: visitor_key
+        description: md5 of full_visitor_id (macro visitor_key).
+        data_tests: [unique, not_null, one_unknown_row]
+      - name: full_visitor_id
+        description: GA's visitor ID, kept as text. Business key.
+      - name: first_seen_in_window
+        description: Date of the visitor's first session in the window. Not the first visit ever; use the session's is_new_visit for new vs returning.
+      - name: last_seen_in_window
+        description: Date of the visitor's last session in the window.
+      - name: first_channel_grouping
+        description: Channel label of the visitor's earliest session in the window.
+      - name: sessions_in_window
+        description: Number of sessions in the window.
+      - name: is_purchaser
+        description: True when any of the visitor's sessions has a transaction.
+
+  - name: dim_page
+    description: One row per page (hostname and path without the query string), plus the Unknown member.
+    columns:
+      - name: page_key
+        description: md5 of hostname and cleaned path (macro page_key).
+        data_tests: [unique, not_null, one_unknown_row]
+      - name: hostname
+        description: Site host name.
+      - name: page_path
+        description: Page path with the text after ? removed.
+      - name: page_title
+        description: Title on the most recent hit of the page (titles vary for some pages).
+      - name: page_path_level_1
+        description: First folder of the path, e.g. /home/.
+
+  - name: dim_product
+    description: One row per product SKU, including SKUs seen only in impressions, plus the Unknown member.
+    columns:
+      - name: product_key
+        description: md5 of product_sku (macro product_key).
+        data_tests: [unique, not_null, one_unknown_row]
+      - name: product_sku
+        description: GA's product SKU. Business key.
+      - name: product_name
+        description: Name on the SKU's most recent row (some products were renamed during the window).
+      - name: product_category
+        description: >
+          The SKU's most frequent real category: first folder after Home/, kept only when it is
+          in the seed product_category_map (which also merges near duplicates); Unknown when none.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Apparel, Bags, Drinkware, Office, Accessories, Electronics, Lifestyle, Gift Cards, Unknown]
+
+  - name: dim_ecommerce_action
+    description: The 9 GA product action codes, from the seed ecommerce_actions. Code 0 is GA's own Unknown action, so there is no extra Unknown member.
+    columns:
+      - name: ecommerce_action_key
+        description: md5 of action_code (macro ecommerce_action_key).
+        data_tests: [unique, not_null]
+      - name: action_code
+        description: GA's action code, 0–8, as text.
+        data_tests:
+          - unique
+          - accepted_values:
+              arguments:
+                values: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
+      - name: action_name
+        description: Action name, e.g. Add to cart.
+      - name: funnel_step
+        description: 1 product view, 2 add to cart, 3 checkout, 4 purchase; empty for other actions.

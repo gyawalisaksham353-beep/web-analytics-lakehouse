@@ -1,4 +1,4 @@
-"""Rebuild Silver after Bronze changes: plan -> build -> record (decision 19).
+"""Rebuild Silver and Gold after Bronze changes: plan -> build -> record.
 
 Runs when ingest_ga updates the Bronze asset. Each run builds every Bronze date
 that is new, reloaded, built with an older model, or failed before, so any number
@@ -26,7 +26,7 @@ def log_failure(context: dict) -> None:
     schedule=[Asset("bronze_ga_sessions")],
     start_date=dt.datetime(2026, 12, 1, tzinfo=dt.UTC),
     catchup=False,
-    max_active_runs=1,  # one writer for Silver; events that arrive meanwhile share the next run
+    max_active_runs=1,  # one writer; events that arrive meanwhile share the next run
     is_paused_upon_creation=True,
     default_args={
         "retries": 1,
@@ -34,7 +34,7 @@ def log_failure(context: dict) -> None:
         "execution_timeout": dt.timedelta(minutes=10),
         "on_failure_callback": log_failure,
     },
-    tags=["silver"],
+    tags=["silver", "gold"],
 )
 def transform():
     # Tasks import `pipeline` themselves: duckdb takes time to import, and
@@ -46,7 +46,7 @@ def transform():
 
         return pipeline.plan(Path(os.environ["DBT_PROJECT_DIR"]))
 
-    # A model change rebuilds all dates: about 5 minutes for 4 months.
+    # A model change rebuilds all dates: about 6 minutes for Silver and 5 for Gold.
     @task(execution_timeout=dt.timedelta(minutes=60))
     def build(planned: dict) -> dict[str, str]:
         from transformation import pipeline
