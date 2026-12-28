@@ -1,4 +1,4 @@
-# dbt project: Bronze (Iceberg) -> Silver (DuckLake). Gold is added in Phase 3.
+# dbt project: Bronze (Iceberg) -> Silver (DuckLake) -> Gold (DuckLake).
 # Connections are in profiles.yml; run with `make dbt ARGS="..."`.
 name: ga_lakehouse
 version: "1.0.0"
@@ -8,6 +8,16 @@ config-version: 2
 model-paths: ["models"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
+seed-paths: ["seeds"]
+
+# Partial parsing missed new .yml files in this setup (project mounted from the host),
+# so tests silently did not run. A full parse costs a few seconds.
+# CI target only: load the one-day Bronze sample in place of the Iceberg table.
+on-run-start:
+  - "{% if target.name == 'ci' %}create schema if not exists bronze.ga; create or replace table bronze.ga.sessions as select * from read_parquet('fixtures/bronze_sessions_20161125.parquet'){% endif %}"
+
+flags:
+  partial_parse: false
 
 models:
   ga_lakehouse:
@@ -27,3 +37,28 @@ models:
       +begin: "2016-10-01"
       +batch_size: day
       +on_schema_change: fail
+    # Gold: the star schema read by Power BI and the AI analyst, in its own catalog.
+    # Dimensions are small and rebuilt whole. Facts and marts are rebuilt one day at
+    # a time like Silver; always pass --event-time-start / --event-time-end.
+    gold:
+      +database: gold
+      dimensions:
+        +materialized: table
+      facts:
+        +materialized: incremental
+        +incremental_strategy: microbatch
+        +event_time: session_date
+        +begin: "2016-10-01"
+        +batch_size: day
+        +on_schema_change: fail
+      marts:
+        +materialized: incremental
+        +incremental_strategy: microbatch
+        +event_time: session_date
+        +begin: "2016-10-01"
+        +batch_size: day
+        +on_schema_change: fail
+
+seeds:
+  ga_lakehouse:
+    +database: gold

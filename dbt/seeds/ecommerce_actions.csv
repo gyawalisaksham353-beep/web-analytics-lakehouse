@@ -1,0 +1,10 @@
+action_code,action_name,funnel_step
+0,Unknown,
+1,Product list click,
+2,Product detail view,1
+3,Add to cart,2
+4,Remove from cart,
+5,Checkout,3
+6,Purchase,4
+7,Refund,
+8,Checkout option,

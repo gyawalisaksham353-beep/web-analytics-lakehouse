@@ -7,7 +7,7 @@ ga_lakehouse:
     dev:
       type: duckdb
       path: ":memory:"        # working engine only; all data lives in the catalogs below
-      database: silver         # models are written to the Silver DuckLake catalog
+      database: silver         # default catalog; Gold models and seeds set +database: gold
       schema: main
       threads: 1               # one writer; raise after measuring memory (7 GB host)
       extensions: [httpfs, iceberg, avro, postgres, ducklake]   # preinstalled in the image
@@ -40,6 +40,32 @@ ga_lakehouse:
           use_ssl: "false"
           region: local-01
           scope: s3://lakehouse/silver/
+        # Postgres login of the Gold DuckLake catalog (database ducklake_gold).
+        - type: postgres
+          name: pg_gold
+          host: postgres
+          port: "5432"
+          database: ducklake_gold
+          user: ducklake_gold
+          password: "{{ env_var('DUCKLAKE_GOLD_DB_PASSWORD') }}"
+        # The Gold catalog: metadata in Postgres (via pg_gold), files in object storage.
+        - type: ducklake
+          name: lake_gold
+          metadata_path: ""
+          data_path: s3://lakehouse/gold/
+          metadata_parameters:
+            TYPE: postgres
+            SECRET: pg_gold
+        # The same storage user for Gold files; a second secret because a secret has one scope.
+        - type: s3
+          name: s3_transform_gold
+          key_id: "{{ env_var('MINIO_TRANSFORM_USER') }}"
+          secret: "{{ env_var('MINIO_TRANSFORM_PASSWORD') }}"
+          endpoint: minio:9000
+          url_style: path
+          use_ssl: "false"
+          region: local-01
+          scope: s3://lakehouse/gold/
 
       attach:
         # Bronze: Iceberg tables through the Lakekeeper REST catalog. Read only.
@@ -53,3 +79,22 @@ ga_lakehouse:
         # Silver: DuckLake catalog defined by the secret lake_silver.
         - path: ducklake:lake_silver
           alias: silver
+        # Gold: DuckLake catalog defined by the secret lake_gold.
+        - path: ducklake:lake_gold
+          alias: gold
+
+    # CI: the same models on local DuckDB files and a one-day Bronze sample
+    # (fixtures/, loaded by on-run-start in dbt_project.yml). No services, no secrets.
+    ci:
+      type: duckdb
+      path: ":memory:"
+      database: silver
+      schema: main
+      threads: 1
+      attach:
+        - path: "{{ env_var('DBT_CI_DIR', '/tmp') }}/ga_ci_bronze.duckdb"
+          alias: bronze
+        - path: "{{ env_var('DBT_CI_DIR', '/tmp') }}/ga_ci_silver.duckdb"
+          alias: silver
+        - path: "{{ env_var('DBT_CI_DIR', '/tmp') }}/ga_ci_gold.duckdb"
+          alias: gold
