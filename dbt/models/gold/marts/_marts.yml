@@ -1,0 +1,118 @@
+version: 2
+
+# Daily summaries for dashboards. Only values that can be added across days and
+# groups: no rates and no distinct users (those are defined in the Ossie model).
+models:
+  - name: agg_daily_channel
+    description: Traffic and sales per day, channel and device, from fct_sessions.
+    columns:
+      - name: session_date
+        description: Day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: channel_key
+        description: Channel.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channel')
+                field: channel_key
+      - name: device_key
+        description: Device.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_device')
+                field: device_key
+      - name: sessions
+        description: Sessions (rows with visits = 1).
+      - name: bounces
+        description: Bounced sessions.
+      - name: new_visits
+        description: First-visit sessions.
+      - name: pageviews
+        description: Page views.
+      - name: transactions
+        description: Paid purchases.
+      - name: revenue_usd
+        description: Session revenue in USD (official revenue).
+
+  - name: agg_funnel_daily
+    description: Sessions reaching each funnel step per day, channel and device, from the fct_sessions flags. Steps are counted independently.
+    columns:
+      - name: session_date
+        description: Day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: channel_key
+        description: Channel.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channel')
+                field: channel_key
+      - name: device_key
+        description: Device.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_device')
+                field: device_key
+      - name: sessions
+        description: Sessions (rows with visits = 1).
+      - name: sessions_viewed
+        description: Sessions with a product detail view.
+      - name: sessions_carted
+        description: Sessions with an add to cart.
+      - name: sessions_checkout
+        description: Sessions with a checkout step.
+      - name: sessions_purchased
+        description: Sessions with a paid purchase.
+      - name: sessions_carted_and_purchased
+        description: Sessions with both an add to cart and a paid purchase (numerator of cart abandonment's complement).
+
+  - name: agg_product_daily
+    description: Product activity per day and product. Impressions come from Silver (they are not in fct_product_events); the rest from fct_product_events.
+    columns:
+      - name: session_date
+        description: Day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: product_key
+        description: Product.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_key
+      - name: impressions
+        description: Times the product was shown in a list.
+      - name: list_clicks
+        description: Clicks on the product in a list.
+      - name: detail_views
+        description: Product detail views.
+      - name: add_to_cart_events
+        description: Add-to-cart actions (rows, not units; typed-in quantities are unreliable).
+      - name: remove_from_cart_events
+        description: Remove-from-cart actions.
+      - name: purchase_units
+        description: Units purchased.
+      - name: product_revenue_usd
+        description: Product revenue in USD (excludes tax and shipping).
