@@ -3,13 +3,14 @@
     plan     compare Bronze with the control table, pick the dates to rebuild
     build    Silver: dbt run per range, dbt test once; restore dates that failed.
              Gold: rebuild the dates Silver published, then test Gold.
-    record   write one control row per built date
+    record   write one control row per built date; if none failed, save Gold's version
+             as the tested one, which is the version the AI analyst reads
 
 A date whose Silver fails keeps its last good Silver rows: they are copied back from
 the DuckLake snapshot taken before the build (time travel). If Gold fails, Silver
 keeps its new rows (Gold is rebuilt from Silver) and the dates are recorded as
 failed, so the next run builds them again. Gold is not rolled back: rows written by
-a failed Gold step stay readable until the next good run.
+a failed Gold step stay in the newest version until the next good run.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 CONTROL_TABLE = "silver.ops.silver_build_control"
 SILVER_TABLES = ("silver.main.slv_sessions", "silver.main.slv_hits", "silver.main.slv_hit_products")
 BRONZE_AUDIT_TABLE = "bronze.ga.ingest_audit"
+TESTED_TABLE = "gold.ops.tested_version"  # one row; also read by ai_agent/agent/db.py
 
 
 # --- Connections ---
@@ -39,35 +41,42 @@ def _quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def connect() -> duckdb.DuckDBPyConnection:
-    """Open Bronze (read only) and Silver, as dbt/profiles.yml does."""
-    con = duckdb.connect()
-    for extension in ("httpfs", "iceberg", "avro", "postgres", "ducklake"):
+def attach_lake(con: duckdb.DuckDBPyConnection, layer: str) -> None:
+    """Attach the DuckLake catalog `silver` or `gold`, as dbt/profiles.yml does."""
+    for extension in ("httpfs", "postgres", "ducklake"):
         con.load_extension(extension)  # preinstalled in the image
     env = os.environ
     # Secrets come from the environment; CREATE SECRET takes no parameters.
     con.execute(
-        "CREATE SECRET pg_silver (TYPE postgres, HOST 'postgres', PORT 5432, "
-        "DATABASE 'ducklake_silver', USER 'ducklake_silver', "
-        f"PASSWORD {_quote(env['DUCKLAKE_SILVER_DB_PASSWORD'])})"
+        f"CREATE SECRET pg_{layer} (TYPE postgres, HOST 'postgres', PORT 5432, "
+        f"DATABASE 'ducklake_{layer}', USER 'ducklake_{layer}', "
+        f"PASSWORD {_quote(env[f'DUCKLAKE_{layer.upper()}_DB_PASSWORD'])})"
     )
     con.execute(
-        "CREATE SECRET lake_silver (TYPE ducklake, METADATA_PATH '', "
-        "DATA_PATH 's3://lakehouse/silver/', "
-        "METADATA_PARAMETERS MAP {'TYPE': 'postgres', 'SECRET': 'pg_silver'})"
+        f"CREATE SECRET lake_{layer} (TYPE ducklake, METADATA_PATH '', "
+        f"DATA_PATH 's3://lakehouse/{layer}/', "
+        f"METADATA_PARAMETERS MAP {{'TYPE': 'postgres', 'SECRET': 'pg_{layer}'}})"
     )
     con.execute(
-        "CREATE SECRET s3_transform (TYPE s3, "
+        f"CREATE SECRET s3_{layer} (TYPE s3, "
         f"KEY_ID {_quote(env['MINIO_TRANSFORM_USER'])}, "
         f"SECRET {_quote(env['MINIO_TRANSFORM_PASSWORD'])}, "
         "ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, REGION 'local-01', "
-        "SCOPE 's3://lakehouse/silver/')"
+        f"SCOPE 's3://lakehouse/{layer}/')"
     )
+    con.execute(f"ATTACH 'ducklake:lake_{layer}' AS {layer}")
+
+
+def connect() -> duckdb.DuckDBPyConnection:
+    """Open Bronze (read only) and Silver."""
+    con = duckdb.connect()
+    for extension in ("iceberg", "avro"):
+        con.load_extension(extension)  # preinstalled in the image
     con.execute(
         "ATTACH 'bronze' AS bronze (TYPE iceberg, "
         "ENDPOINT 'http://lakekeeper:8181/catalog', AUTHORIZATION_TYPE 'none', READ_ONLY)"
     )
-    con.execute("ATTACH 'ducklake:lake_silver' AS silver")
+    attach_lake(con, "silver")
     return con
 
 
@@ -227,6 +236,31 @@ def record(planned: dict, failed: dict[str, str], run_id: str) -> None:
     con.executemany(f"INSERT INTO {CONTROL_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?)", rows)  # noqa: S608
     con.execute("COMMIT")
     log.info("record: %d control rows written", len(rows))
+    if not failed:
+        gold = duckdb.connect()
+        attach_lake(gold, "gold")
+        mark_gold_tested(gold, run_id)
+
+
+def mark_gold_tested(con: duckdb.DuckDBPyConnection, run_id: str) -> int:
+    """Save Gold's current version as the tested one. Call only after all Gold tests passed."""
+    con.execute("CREATE SCHEMA IF NOT EXISTS gold.ops")
+    con.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {TESTED_TABLE} (
+            snapshot_id BIGINT      NOT NULL,
+            run_id      VARCHAR     NOT NULL,  -- Airflow run whose tests passed
+            tested_at   TIMESTAMPTZ NOT NULL
+        )
+        """
+    )
+    version = con.execute("SELECT id FROM gold.current_snapshot()").fetchone()[0]
+    con.execute("BEGIN")
+    con.execute(f"DELETE FROM {TESTED_TABLE}")  # noqa: S608 - table name is a constant
+    con.execute(f"INSERT INTO {TESTED_TABLE} VALUES (?, ?, now())", [version, run_id])  # noqa: S608
+    con.execute("COMMIT")
+    log.info("record: Gold version %d is the tested one", version)
+    return version
 
 
 # --- Helpers ---

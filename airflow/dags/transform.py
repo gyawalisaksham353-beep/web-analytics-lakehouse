@@ -16,6 +16,9 @@ from airflow.sdk import Asset, dag, task
 
 log = logging.getLogger(__name__)
 
+# One slot, shared with `maintenance`: only one task at a time writes to Silver or Gold.
+LAKE_WRITER_POOL = "lake_writer"
+
 
 def log_failure(context: dict) -> None:
     """Log which task failed in which run."""
@@ -40,20 +43,22 @@ def transform():
     # Tasks import `pipeline` themselves: duckdb takes time to import, and
     # Airflow re-reads this file all the time.
 
-    @task
+    @task(pool=LAKE_WRITER_POOL)  # creates the control table
     def plan() -> dict:
         from transformation import pipeline
 
         return pipeline.plan(Path(os.environ["DBT_PROJECT_DIR"]))
 
     # A model change rebuilds all dates: about 6 minutes for Silver and 5 for Gold.
-    @task(execution_timeout=dt.timedelta(minutes=60))
+    @task(pool=LAKE_WRITER_POOL, execution_timeout=dt.timedelta(minutes=60))
     def build(planned: dict) -> dict[str, str]:
         from transformation import pipeline
 
         return pipeline.build(planned)
 
-    @task
+    # Also saves Gold's version for the AI analyst, if no date failed.
+    # Gold changed: `publish` copies it to serving. Emitted only when this task succeeds.
+    @task(pool=LAKE_WRITER_POOL, outlets=[Asset("gold_ga")])
     def record(planned: dict, failed: dict[str, str], run_id=None) -> None:
         from airflow.sdk.exceptions import AirflowFailException
 
