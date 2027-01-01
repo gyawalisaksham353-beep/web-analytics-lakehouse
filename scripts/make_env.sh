@@ -35,6 +35,8 @@ if [[ ! -e .env ]]; then
 fi
 
 # .env exists: append template keys that are missing, keep everything else.
+# A last line without a newline (e.g. typed in an editor) would get the next key glued onto it.
+[[ -s .env && -n "$(tail -c1 .env)" ]] && echo >> .env
 added=0
 while IFS= read -r line; do
   [[ "$line" =~ ^([A-Z0-9_]+)= ]] || continue          # skip comments/blank lines

@@ -1,0 +1,7 @@
+.git
+.venv
+.ci
+.superpowers
+**/__pycache__
+**/.logs
+.env

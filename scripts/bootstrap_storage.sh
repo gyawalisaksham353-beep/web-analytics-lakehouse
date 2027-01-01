@@ -5,6 +5,7 @@
 #   2. users, each with one policy (files in docker/silo/policies/):
 #        MINIO_INGEST_USER      ingest-staging          s3://lakehouse/staging/
 #        MINIO_TRANSFORM_USER   transform-silver-gold   s3://lakehouse/silver/ and gold/
+#        MINIO_AGENT_USER       agent-gold-read         s3://lakehouse/gold/ (read only)
 #
 # Run with the stack up:  make bootstrap   (which loads .env)
 # Uses the admin client `mcli` in the compose service `mc`. The root login comes
@@ -17,6 +18,8 @@ cd "$(dirname "$0")/.."
 : "${MINIO_INGEST_PASSWORD:?set in .env (run make env)}"
 : "${MINIO_TRANSFORM_USER:?set in .env (run make env)}"
 : "${MINIO_TRANSFORM_PASSWORD:?set in .env (run make env)}"
+: "${MINIO_AGENT_USER:?set in .env (run make env)}"
+: "${MINIO_AGENT_PASSWORD:?set in .env (run make env)}"
 
 # The quoted script runs inside the container, which receives the variables via -e.
 docker compose run --rm --no-deps -T \
@@ -24,6 +27,7 @@ docker compose run --rm --no-deps -T \
   -e LAKEHOUSE_BUCKET \
   -e MINIO_INGEST_USER -e MINIO_INGEST_PASSWORD \
   -e MINIO_TRANSFORM_USER -e MINIO_TRANSFORM_PASSWORD \
+  -e MINIO_AGENT_USER -e MINIO_AGENT_PASSWORD \
   --entrypoint sh mc -euc '
     mcli mb --ignore-existing "local/$LAKEHOUSE_BUCKET" >/dev/null
     echo "bucket $LAKEHOUSE_BUCKET: ready"
@@ -44,4 +48,5 @@ docker compose run --rm --no-deps -T \
 
     ensure_user "$MINIO_INGEST_USER"    "$MINIO_INGEST_PASSWORD"    ingest-staging
     ensure_user "$MINIO_TRANSFORM_USER" "$MINIO_TRANSFORM_PASSWORD" transform-silver-gold
+    ensure_user "$MINIO_AGENT_USER"     "$MINIO_AGENT_PASSWORD"     agent-gold-read
   '

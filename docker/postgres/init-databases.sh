@@ -11,8 +11,10 @@
 #   serving           serving           Gold copy for Power BI
 #   airflow           airflow           Airflow metadata
 #
+# plus agent_ro: a login that may only read ducklake_gold (the AI analyst).
+#
 # Silver and Gold get separate databases (decision A1): Postgres permissions
-# apply to a whole DuckLake catalog, so separate catalogs let a later
+# apply to a whole DuckLake catalog, so separate catalogs let the
 # read-only agent role see Gold without seeing Silver.
 #
 # REVOKE CONNECT FROM PUBLIC: by default every role may connect to every
@@ -36,3 +38,7 @@ create_db ducklake_silver "$DUCKLAKE_SILVER_DB_PASSWORD"
 create_db ducklake_gold   "$DUCKLAKE_GOLD_DB_PASSWORD"
 create_db serving         "$SERVING_DB_PASSWORD"
 create_db airflow         "$AIRFLOW_DB_PASSWORD"
+
+# Read-only role of the AI analyst (also run on existing volumes by `make agent-role`).
+psql --username "$POSTGRES_USER" --dbname postgres -v pw="$AGENT_DB_PASSWORD" -f /opt/agent-role.sql
+echo "created read-only role: agent_ro"

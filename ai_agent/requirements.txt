@@ -1,0 +1,10 @@
+# The agent container's packages, pinned to the versions in requirements-dev.lock.
+duckdb==1.5.5
+fastapi==0.170.1
+groq==1.7.0
+httpx==0.29.0
+mcp==2.4.1
+pydantic==2.14.4
+pyyaml==6.0.5
+sqlglot==30.38.0
+uvicorn==0.58.0
