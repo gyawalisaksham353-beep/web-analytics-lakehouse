@@ -10,3 +10,16 @@ google-cloud-bigquery-storage==2.44.0
 pre-commit==4.7.0
 pytest==9.2.0
 ruff==0.17.8
+# Semantic layer (Phase 5): Ossie validator dependencies and the Power BI converter,
+# pinned by commit (the converter has no releases). See semantic/vendor/ossie/README.md.
+jsonschema==4.26.0
+pyyaml==6.0.5
+sqlglot==30.38.0
+apache-ossie-microsoft @ git+https://github.com/apache/ossie-converters@20af762ca6d1dc73a4691d020b24df2729cd12b7#subdirectory=microsoft
+# AI analyst (Phase 7, ai_agent/): the same pins as ai_agent/requirements.txt.
+groq==1.7.0
+fastapi==0.170.1
+uvicorn==0.58.0
+mcp==2.4.1
+pydantic==2.14.4
+httpx==0.29.0

@@ -1,0 +1,12 @@
+# Converter warnings that are expected; any other warning fails the Power BI build.
+# One Python regular expression per line, matched against the start of each warning line.
+# Why each is fine:
+#   - Direct Lake placeholder: build_powerbi.py replaces every partition with a PostgreSQL import.
+#   - Fixed Decimal keeps 4 places: session revenue has 2; product revenue has up to 6 (from
+#     micros), so Power BI rounds it by under 0.0001 USD per row; parity allows 0.01.
+#   - Measure datatype not applied: Power BI infers it from the DAX; the Ossie datatype is for SQL users.
+#   - The summary line counts the warnings above.
+\[DatabaseQuery\] no workspaceId/itemId given; the Direct Lake source uses placeholder ids$
+\[dataset '\w+' field '\w+'\] Power BI 'Fixed Decimal Number' keeps only 4 decimal places
+\[metric '\w+'\] Power BI infers a measure's data type from its DAX expression, so datatype '\w+' is not applied$
+\d+ construct\(s\) could not be converted faithfully; see the messages above\.$

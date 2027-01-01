@@ -1,0 +1,1015 @@
+# Ossie semantic model of the Gold layer: the ONLY place metrics are defined (guide 8).
+# Power BI (semantic/build_powerbi.py) and the AI analyst read datasets, joins and metrics from
+# here. Every metric has a portable SQL form and a DAX form; CI checks the file (validator,
+# columns exist in Gold, SQL runs on the fixture), and SQL and DAX values are compared before
+# each release. Spec: 0.3.0.dev0 (apache/ossie@0d83b6d), see semantic/vendor/ossie/README.md.
+version: 0.3.0.dev0
+name: ga_analytics
+description: 'Google Merchandise Store web analytics (GA360 sample, Gold layer). The only place metrics are defined:
+  Power BI and the AI analyst read them from here.'
+datasets:
+- name: fct_sessions
+  description: One row per GA session per date. Session numbers come from GA's totals; the four reached_ flags come
+    from the session's hits and are independent (shoppers skip steps). Revenue here is the official revenue.
+  source: gold.fct_sessions
+  primary_key:
+  - session_key
+  fields:
+  - name: session_key
+    expression:
+      sql: session_key
+    datatype: String
+    description: md5 of full_visitor_id, visit_id and session_date. Primary key.
+  - name: session_date
+    expression:
+      sql: session_date
+    datatype: Date
+    description: The session's day (GA property time zone).
+  - name: visitor_key
+    expression:
+      sql: visitor_key
+    datatype: String
+    description: The visitor (dim_visitor).
+  - name: channel_key
+    expression:
+      sql: channel_key
+    datatype: String
+    description: The traffic channel (dim_channel).
+  - name: device_key
+    expression:
+      sql: device_key
+    datatype: String
+    description: The device (dim_device).
+  - name: geography_key
+    expression:
+      sql: geography_key
+    datatype: String
+    description: The visitor's location (dim_geography).
+  - name: landing_page_key
+    expression:
+      sql: landing_page_key
+    datatype: String
+    description: Page of the entrance hit; Unknown when the session has none.
+  - name: visits
+    expression:
+      sql: visits
+    datatype: Integer
+    description: GA's visit flag; Sessions = count of rows where visits = 1.
+  - name: hits
+    expression:
+      sql: hits
+    datatype: Integer
+    description: Hits in the session (GA total).
+  - name: pageviews
+    expression:
+      sql: pageviews
+    datatype: Integer
+    description: Page views in the session (GA total).
+  - name: time_on_site_seconds
+    expression:
+      sql: time_on_site_seconds
+    datatype: Integer
+    description: Seconds on site (GA total); 0 for single-hit sessions.
+  - name: is_bounce
+    expression:
+      sql: is_bounce
+    datatype: Boolean
+    description: GA counted the session as a bounce.
+  - name: is_new_visit
+    expression:
+      sql: is_new_visit
+    datatype: Boolean
+    description: GA's first-visit flag (knows visits before the window).
+  - name: session_transactions
+    expression:
+      sql: transactions
+    datatype: Integer
+    description: Paid purchases in the session (GA total).
+  - name: revenue_usd
+    expression:
+      sql: revenue_usd
+    datatype: Decimal
+    description: Session revenue in USD incl. tax and shipping (totals.totalTransactionRevenue). The official revenue.
+  - name: reached_product_view
+    expression:
+      sql: reached_product_view
+    datatype: Boolean
+    description: The session has a product detail view (action code 2).
+  - name: reached_cart
+    expression:
+      sql: reached_cart
+    datatype: Boolean
+    description: The session has an add to cart (action code 3).
+  - name: reached_checkout
+    expression:
+      sql: reached_checkout
+    datatype: Boolean
+    description: The session has a checkout step (action code 5).
+  - name: reached_purchase
+    expression:
+      sql: reached_purchase
+    datatype: Boolean
+    description: The session has a paid purchase hit.
+  metrics:
+  - name: sessions
+    description: 'Sessions: rows with totals.visits = 1 (guide 5.5).'
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1)
+    datatype: Integer
+    ai_context:
+      synonyms:
+      - visits
+  - name: users
+    description: 'Distinct visitors. Not additive: never sum it across days, channels or devices.'
+    expression:
+      sql: COUNT(DISTINCT visitor_key)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: DISTINCTCOUNT('fct_sessions'[visitor_key])
+    datatype: Integer
+    ai_context:
+      synonyms:
+      - visitors
+      - unique users
+  - name: bounces
+    description: Sessions with a single interaction (totals.bounces = 1).
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND is_bounce)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[is_bounce] =
+          TRUE())
+    datatype: Integer
+  - name: bounce_rate
+    description: Bounced sessions / sessions (guide 5.5).
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND is_bounce) / COUNT(*) FILTER (WHERE visits = 1)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: DIVIDE([bounces], [sessions])
+    datatype: Float
+  - name: converting_sessions
+    description: Sessions with at least one transaction.
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND session_transactions > 0)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[session_transactions]
+          > 0)
+    datatype: Integer
+  - name: conversion_rate
+    description: Sessions with at least one transaction / sessions (guide 5.5).
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND session_transactions > 0) / COUNT(*) FILTER (WHERE visits = 1)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: DIVIDE([converting_sessions], [sessions])
+    datatype: Float
+    ai_context:
+      synonyms:
+      - conversion
+      - ecommerce conversion rate
+  - name: revenue
+    description: 'Revenue in USD: the session total totals.totalTransactionRevenue / 1,000,000, tax and shipping
+      included (guide 5.5). The official revenue. The sum of order revenue in fct_transactions is $773 higher over
+      the 4 months, all of it in sessions that reuse an order ID.'
+    expression:
+      sql: SUM(revenue_usd)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: SUM('fct_sessions'[revenue_usd])
+    datatype: Decimal
+    ai_context:
+      synonyms:
+      - sales
+      - income
+  - name: transactions
+    description: 'Purchases: completed checkouts (totals.transactions). Not distinct order IDs: 107 sessions reuse
+      one order ID for several purchases.'
+    expression:
+      sql: SUM(session_transactions)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: SUM('fct_sessions'[session_transactions])
+    datatype: Integer
+    ai_context:
+      synonyms:
+      - orders
+      - purchases
+  - name: average_order_value
+    description: Revenue / transactions (guide 5.5).
+    expression:
+      sql: SUM(revenue_usd) / SUM(session_transactions)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: DIVIDE([revenue], [transactions])
+    datatype: Decimal
+    ai_context:
+      synonyms:
+      - AOV
+      - average order
+  - name: sessions_with_product_view
+    description: 'Funnel step 1: sessions with a product detail view.'
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND reached_product_view)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[reached_product_view]
+          = TRUE())
+    datatype: Integer
+  - name: sessions_with_cart
+    description: 'Funnel step 2: sessions with an add to cart.'
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND reached_cart)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[reached_cart]
+          = TRUE())
+    datatype: Integer
+  - name: sessions_with_checkout
+    description: 'Funnel step 3: sessions that reached checkout.'
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND reached_checkout)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[reached_checkout]
+          = TRUE())
+    datatype: Integer
+  - name: sessions_with_purchase
+    description: 'Funnel step 4: sessions with a purchase.'
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND reached_purchase)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[reached_purchase]
+          = TRUE())
+    datatype: Integer
+  - name: sessions_with_cart_and_purchase
+    description: Sessions with an add to cart and a purchase in the same session.
+    expression:
+      sql: COUNT(*) FILTER (WHERE visits = 1 AND reached_cart AND reached_purchase)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_sessions'), 'fct_sessions'[visits] = 1, 'fct_sessions'[reached_cart]
+          = TRUE(), 'fct_sessions'[reached_purchase] = TRUE())
+    datatype: Integer
+  - name: cart_abandonment
+    description: '1 - (sessions with add to cart and a purchase) / (sessions with add to cart). Purchases in sessions
+      with no recorded add to cart are excluded (guide 5.5): the add to cart and the purchase must be in the same
+      session.'
+    expression:
+      sql: 1 - COUNT(*) FILTER (WHERE visits = 1 AND reached_cart AND reached_purchase) / COUNT(*) FILTER (WHERE
+        visits = 1 AND reached_cart)
+      nonportable_dialects:
+      - dialect: DAX
+        expression: VAR carted = [sessions_with_cart] RETURN IF(carted = 0, BLANK(), 1 - DIVIDE([sessions_with_cart_and_purchase],
+          carted))
+    datatype: Float
+    ai_context:
+      synonyms:
+      - abandoned carts
+  - name: sessions_mom_change
+    description: 'Sessions: change against the previous calendar month, as a fraction (0.26 = +26%). Use grouped
+      by month only; the SQL form needs one row per month and the month before the first one.'
+    expression:
+      sql: (COUNT(*) FILTER (WHERE visits = 1) - LAG(COUNT(*) FILTER (WHERE visits = 1)) OVER (ORDER BY DATE_TRUNC('month',
+        session_date))) / LAG(COUNT(*) FILTER (WHERE visits = 1)) OVER (ORDER BY DATE_TRUNC('month', session_date))
+      nonportable_dialects:
+      - dialect: DAX
+        expression: VAR cur = [sessions] VAR prev = CALCULATE([sessions], DATEADD('dim_date'[date], -1, MONTH))
+          RETURN DIVIDE(cur - prev, prev)
+    datatype: Float
+    ai_context:
+      synonyms:
+      - sessions month over month
+      - sessions vs last month
+  - name: users_mom_change
+    description: 'Users: change against the previous calendar month, as a fraction (0.26 = +26%). Use grouped by
+      month only; the SQL form needs one row per month and the month before the first one.'
+    expression:
+      sql: (COUNT(DISTINCT visitor_key) - LAG(COUNT(DISTINCT visitor_key)) OVER (ORDER BY DATE_TRUNC('month', session_date)))
+        / LAG(COUNT(DISTINCT visitor_key)) OVER (ORDER BY DATE_TRUNC('month', session_date))
+      nonportable_dialects:
+      - dialect: DAX
+        expression: VAR cur = [users] VAR prev = CALCULATE([users], DATEADD('dim_date'[date], -1, MONTH)) RETURN
+          DIVIDE(cur - prev, prev)
+    datatype: Float
+    ai_context:
+      synonyms:
+      - users month over month
+      - users vs last month
+  - name: revenue_mom_change
+    description: 'Revenue: change against the previous calendar month, as a fraction (0.26 = +26%). Use grouped
+      by month only; the SQL form needs one row per month and the month before the first one.'
+    expression:
+      sql: (SUM(revenue_usd) - LAG(SUM(revenue_usd)) OVER (ORDER BY DATE_TRUNC('month', session_date))) / LAG(SUM(revenue_usd))
+        OVER (ORDER BY DATE_TRUNC('month', session_date))
+      nonportable_dialects:
+      - dialect: DAX
+        expression: VAR cur = [revenue] VAR prev = CALCULATE([revenue], DATEADD('dim_date'[date], -1, MONTH)) RETURN
+          DIVIDE(cur - prev, prev)
+    datatype: Float
+    ai_context:
+      synonyms:
+      - revenue month over month
+      - revenue vs last month
+  - name: conversion_rate_mom_change
+    description: 'Conversion rate: change against the previous calendar month, as a fraction (0.26 = +26%). Use
+      grouped by month only; the SQL form needs one row per month and the month before the first one.'
+    expression:
+      sql: ((COUNT(*) FILTER (WHERE visits = 1 AND session_transactions > 0) / COUNT(*) FILTER (WHERE visits = 1))
+        - LAG((COUNT(*) FILTER (WHERE visits = 1 AND session_transactions > 0) / COUNT(*) FILTER (WHERE visits =
+        1))) OVER (ORDER BY DATE_TRUNC('month', session_date))) / LAG((COUNT(*) FILTER (WHERE visits = 1 AND session_transactions
+        > 0) / COUNT(*) FILTER (WHERE visits = 1))) OVER (ORDER BY DATE_TRUNC('month', session_date))
+      nonportable_dialects:
+      - dialect: DAX
+        expression: VAR cur = [conversion_rate] VAR prev = CALCULATE([conversion_rate], DATEADD('dim_date'[date],
+          -1, MONTH)) RETURN DIVIDE(cur - prev, prev)
+    datatype: Float
+    ai_context:
+      synonyms:
+      - conversion rate month over month
+      - conversion rate vs last month
+  - name: average_order_value_mom_change
+    description: 'Average order value: change against the previous calendar month, as a fraction (0.26 = +26%).
+      Use grouped by month only; the SQL form needs one row per month and the month before the first one.'
+    expression:
+      sql: ((SUM(revenue_usd) / SUM(session_transactions)) - LAG((SUM(revenue_usd) / SUM(session_transactions)))
+        OVER (ORDER BY DATE_TRUNC('month', session_date))) / LAG((SUM(revenue_usd) / SUM(session_transactions)))
+        OVER (ORDER BY DATE_TRUNC('month', session_date))
+      nonportable_dialects:
+      - dialect: DAX
+        expression: VAR cur = [average_order_value] VAR prev = CALCULATE([average_order_value], DATEADD('dim_date'[date],
+          -1, MONTH)) RETURN DIVIDE(cur - prev, prev)
+    datatype: Float
+    ai_context:
+      synonyms:
+      - average order value month over month
+      - average order value vs last month
+- name: fct_transactions
+  description: 'One row per paid purchase: a hit with an order ID and revenue. The order ID is not unique (some
+    sessions reuse it for several purchases), so count rows, not distinct order IDs.'
+  source: gold.fct_transactions
+  primary_key:
+  - transaction_key
+  fields:
+  - name: transaction_key
+    expression:
+      sql: transaction_key
+    datatype: String
+    description: The purchase hit's hit_key (session and hit number). Primary key.
+  - name: transaction_id
+    expression:
+      sql: transaction_id
+    datatype: String
+    description: GA's order ID. A label only, not unique.
+  - name: session_key
+    expression:
+      sql: session_key
+    datatype: String
+    description: The session the row belongs to.
+  - name: session_date
+    expression:
+      sql: session_date
+    datatype: Date
+    description: The session's day.
+  - name: visitor_key
+    expression:
+      sql: visitor_key
+    datatype: String
+    description: From the session.
+  - name: channel_key
+    expression:
+      sql: channel_key
+    datatype: String
+    description: From the session.
+  - name: device_key
+    expression:
+      sql: device_key
+    datatype: String
+    description: From the session.
+  - name: geography_key
+    expression:
+      sql: geography_key
+    datatype: String
+    description: From the session.
+  - name: revenue_usd
+    expression:
+      sql: revenue_usd
+    datatype: Decimal
+    description: Order revenue in USD incl. tax and shipping. Differs from session revenue in sessions that reuse
+      an order ID; the official revenue is fct_sessions.revenue_usd.
+  - name: tax_usd
+    expression:
+      sql: tax_usd
+    datatype: Decimal
+    description: Tax in USD.
+  - name: shipping_usd
+    expression:
+      sql: shipping_usd
+    datatype: Decimal
+    description: Shipping in USD.
+  - name: coupon
+    expression:
+      sql: coupon
+    datatype: String
+    description: Coupon code, if any.
+  - name: product_count
+    expression:
+      sql: product_count
+    datatype: Integer
+    description: Number of products on the purchase hit.
+- name: fct_product_events
+  description: One row per product in one product action. Leaves out list impressions (shown, not viewed) and the
+    duplicate copy of each purchase (GA records a purchase on two hits; the copy has 0 units and no revenue), so
+    counting Purchase rows counts real purchases.
+  source: gold.fct_product_events
+  primary_key:
+  - product_event_key
+  fields:
+  - name: product_event_key
+    expression:
+      sql: product_event_key
+    datatype: String
+    description: Silver's product_key (hit and product position). Primary key.
+  - name: hit_key
+    expression:
+      sql: hit_key
+    datatype: String
+    description: The hit the row belongs to.
+  - name: session_key
+    expression:
+      sql: session_key
+    datatype: String
+    description: The session the row belongs to.
+  - name: session_date
+    expression:
+      sql: session_date
+    datatype: Date
+    description: The session's day.
+  - name: visitor_key
+    expression:
+      sql: visitor_key
+    datatype: String
+    description: From the session.
+  - name: channel_key
+    expression:
+      sql: channel_key
+    datatype: String
+    description: From the session.
+  - name: device_key
+    expression:
+      sql: device_key
+    datatype: String
+    description: From the session.
+  - name: geography_key
+    expression:
+      sql: geography_key
+    datatype: String
+    description: From the session.
+  - name: product_key
+    expression:
+      sql: product_key
+    datatype: String
+    description: The product.
+  - name: ecommerce_action_key
+    expression:
+      sql: ecommerce_action_key
+    datatype: String
+    description: The product action.
+  - name: ecommerce_action_code
+    expression:
+      sql: ecommerce_action_code
+    datatype: String
+    description: Code of the product action (2 detail view, 3 add to cart, 6 purchase, ...); the same value as dim_ecommerce_action.action_code,
+      kept here so metrics on this fact can filter by action.
+  - name: page_key
+    expression:
+      sql: page_key
+    datatype: String
+    description: Page of the hit.
+  - name: list_category
+    expression:
+      sql: list_category
+    datatype: String
+    description: The product category as recorded on this row, i.e. the shop section it appeared in.
+  - name: quantity
+    expression:
+      sql: quantity
+    datatype: Integer
+    description: Units in this action. Add-to-cart values include typed-in nonsense; count add to cart as rows,
+      use units for purchases only.
+  - name: price_usd
+    expression:
+      sql: price_usd
+    datatype: Decimal
+    description: Product price in USD.
+  - name: revenue_usd
+    expression:
+      sql: revenue_usd
+    datatype: Decimal
+    description: Product revenue in USD; set on purchase rows only.
+  metrics:
+  - name: detail_views
+    description: Product detail views (action 2). Impressions are not views and are not in this fact.
+    expression:
+      sql: COUNT(*) FILTER (WHERE ecommerce_action_code = '2')
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_product_events'), 'fct_product_events'[ecommerce_action_code] = "2")
+    datatype: Integer
+    ai_context:
+      synonyms:
+      - product views
+  - name: add_to_cart_events
+    description: Add-to-cart product rows (action 3); counted in rows, because typed-in quantities can be absurd.
+    expression:
+      sql: COUNT(*) FILTER (WHERE ecommerce_action_code = '3')
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(COUNTROWS('fct_product_events'), 'fct_product_events'[ecommerce_action_code] = "3")
+    datatype: Integer
+    ai_context:
+      synonyms:
+      - adds to cart
+  - name: units_sold
+    description: Units purchased (action 6).
+    expression:
+      sql: SUM(quantity) FILTER (WHERE ecommerce_action_code = '6')
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(SUM('fct_product_events'[quantity]), 'fct_product_events'[ecommerce_action_code] =
+          "6")
+    datatype: Integer
+    ai_context:
+      synonyms:
+      - quantity sold
+      - items sold
+  - name: product_revenue
+    description: 'Sum of GA productRevenue on purchase rows, in USD. Not the same number as revenue
+      (the session total): over Oct 2016-Jan 2017 it is 0.07-0.23% higher each month. Use revenue for sales;
+      use this only to compare products.'
+    expression:
+      sql: SUM(revenue_usd) FILTER (WHERE ecommerce_action_code = '6')
+      nonportable_dialects:
+      - dialect: DAX
+        expression: CALCULATE(SUM('fct_product_events'[revenue_usd]), 'fct_product_events'[ecommerce_action_code]
+          = "6")
+    datatype: Decimal
+    ai_context:
+      synonyms:
+      - product sales
+- name: dim_date
+  description: One row per calendar day of the window (2016-10-01 to 2017-01-31), generated, so days without visits
+    appear too. Keyed by the date itself.
+  source: gold.dim_date
+  primary_key:
+  - date
+  fields:
+  - name: date
+    expression:
+      sql: date
+    datatype: Date
+    description: The day (GA property time zone). Key and business key; facts join on session_date.
+  - name: day_of_week
+    expression:
+      sql: day_of_week
+    datatype: String
+    description: Monday … Sunday.
+  - name: day_of_week_number
+    expression:
+      sql: day_of_week_number
+    datatype: Integer
+    description: 1 = Monday … 7 = Sunday, for sorting.
+  - name: iso_week
+    expression:
+      sql: iso_week
+    datatype: Integer
+    description: ISO week number.
+  - name: month_start
+    expression:
+      sql: month_start
+    datatype: Date
+    description: First day of the month; month-over-month compares these.
+  - name: month_name
+    expression:
+      sql: month_name
+    datatype: String
+    description: Month and year, e.g. November 2016.
+  - name: quarter
+    expression:
+      sql: quarter
+    datatype: Integer
+    description: Quarter, 1–4.
+  - name: year
+    expression:
+      sql: year
+    datatype: Integer
+    description: Calendar year.
+  - name: is_weekend
+    expression:
+      sql: is_weekend
+    datatype: Boolean
+    description: Saturday or Sunday.
+- name: dim_visitor
+  description: One row per visitor (fullVisitorId), computed over the visitor's sessions in the window, plus the
+    Unknown member.
+  source: gold.dim_visitor
+  primary_key:
+  - visitor_key
+  fields:
+  - name: visitor_key
+    expression:
+      sql: visitor_key
+    datatype: String
+    description: md5 of full_visitor_id (macro visitor_key).
+  - name: full_visitor_id
+    expression:
+      sql: full_visitor_id
+    datatype: String
+    description: GA's visitor ID, kept as text. Business key.
+  - name: first_seen_in_window
+    expression:
+      sql: first_seen_in_window
+    datatype: Date
+    description: Date of the visitor's first session in the window. Not the first visit ever; use the session's
+      is_new_visit for new vs returning.
+  - name: last_seen_in_window
+    expression:
+      sql: last_seen_in_window
+    datatype: Date
+    description: Date of the visitor's last session in the window.
+  - name: first_channel_grouping
+    expression:
+      sql: first_channel_grouping
+    datatype: String
+    description: Channel label of the visitor's earliest session in the window.
+  - name: sessions_in_window
+    expression:
+      sql: sessions_in_window
+    datatype: Integer
+    description: Number of sessions in the window.
+  - name: is_purchaser
+    expression:
+      sql: is_purchaser
+    datatype: Boolean
+    description: True when any of the visitor's sessions has a transaction.
+- name: dim_channel
+  description: One row per traffic combination (GA channel label, source, medium, campaign, keyword, ad content),
+    plus the Unknown member.
+  source: gold.dim_channel
+  primary_key:
+  - channel_key
+  fields:
+  - name: channel_key
+    expression:
+      sql: channel_key
+    datatype: String
+    description: md5 of the six columns below (macro channel_key).
+  - name: channel_grouping
+    expression:
+      sql: channel_grouping
+    datatype: String
+    description: GA's channel label (channelGrouping); the main slice for channel questions.
+    ai_context:
+      instructions: Use this field for any question about channels or traffic types (organic search,
+        paid search, direct, referral, social, affiliates, display). Values are spelled like 'Organic
+        Search'; check with sample_values.
+      synonyms:
+      - channel
+      - traffic channel
+      - marketing channel
+  - name: source
+    expression:
+      sql: source
+    datatype: String
+    description: Traffic source, e.g. google, (direct).
+    ai_context:
+      instructions: Not for channel questions. In GA's data many sessions grouped as Organic Search have
+        source (direct) and medium (none) (54 of 55 on 2016-11-25), so filtering on medium misses them.
+        Use dim_channel.channel_grouping.
+  - name: medium
+    expression:
+      sql: medium
+    datatype: String
+    description: Traffic medium, e.g. organic, cpc; (none) on most rows.
+    ai_context:
+      instructions: Not for channel questions. In GA's data many sessions grouped as Organic Search have
+        source (direct) and medium (none) (54 of 55 on 2016-11-25), so filtering on medium misses them.
+        Use dim_channel.channel_grouping.
+  - name: campaign
+    expression:
+      sql: campaign
+    datatype: String
+    description: Campaign name; almost always Unknown.
+  - name: keyword
+    expression:
+      sql: keyword
+    datatype: String
+    description: Search keyword; almost always Unknown.
+  - name: ad_content
+    expression:
+      sql: ad_content
+    datatype: String
+    description: Ad text of a paid click (trafficSource.adContent); Unknown on 99% of sessions.
+  - name: is_paid
+    expression:
+      sql: is_paid
+    datatype: Boolean
+    description: True for the Paid Search and Display channels. Uses the label because medium is (none) for most
+      Paid Search sessions.
+- name: dim_device
+  description: One row per device combination (category, browser, operating system), plus the Unknown member.
+  source: gold.dim_device
+  primary_key:
+  - device_key
+  fields:
+  - name: device_key
+    expression:
+      sql: device_key
+    datatype: String
+    description: md5 of category, browser and OS (macro device_key).
+  - name: device_category
+    expression:
+      sql: device_category
+    datatype: String
+    description: desktop, mobile or tablet.
+  - name: browser
+    expression:
+      sql: browser
+    datatype: String
+    description: Browser name.
+  - name: operating_system
+    expression:
+      sql: operating_system
+    datatype: String
+    description: Operating system.
+  - name: is_mobile
+    expression:
+      sql: is_mobile
+    datatype: Boolean
+    description: GA's own flag; true for phones and tablets. Disagrees with device_category on about 100 sessions,
+      kept as given.
+- name: dim_geography
+  description: One row per location (continent to city), plus the Unknown member.
+  source: gold.dim_geography
+  primary_key:
+  - geography_key
+  fields:
+  - name: geography_key
+    expression:
+      sql: geography_key
+    datatype: String
+    description: md5 of the six columns below (macro geography_key).
+  - name: continent
+    expression:
+      sql: continent
+    datatype: String
+    description: Continent.
+  - name: sub_continent
+    expression:
+      sql: sub_continent
+    datatype: String
+    description: Sub-continent, e.g. Western Europe.
+  - name: country
+    expression:
+      sql: country
+    datatype: String
+    description: Country; the level reports use.
+  - name: region
+    expression:
+      sql: region
+    datatype: String
+    description: Region or state; mostly Unknown.
+  - name: metro
+    expression:
+      sql: metro
+    datatype: String
+    description: Metro area; mostly Unknown.
+  - name: city
+    expression:
+      sql: city
+    datatype: String
+    description: City; more than half Unknown, do not report by city.
+- name: dim_page
+  description: One row per page (hostname and path without the query string), plus the Unknown member.
+  source: gold.dim_page
+  primary_key:
+  - page_key
+  fields:
+  - name: page_key
+    expression:
+      sql: page_key
+    datatype: String
+    description: md5 of hostname and cleaned path (macro page_key).
+  - name: hostname
+    expression:
+      sql: hostname
+    datatype: String
+    description: Site host name.
+  - name: page_path
+    expression:
+      sql: page_path
+    datatype: String
+    description: Page path with the text after ? removed.
+  - name: page_title
+    expression:
+      sql: page_title
+    datatype: String
+    description: Title on the most recent hit of the page (titles vary for some pages).
+  - name: page_path_level_1
+    expression:
+      sql: page_path_level_1
+    datatype: String
+    description: First folder of the path, e.g. /home/.
+- name: dim_product
+  description: One row per product SKU, including SKUs seen only in impressions, plus the Unknown member.
+  source: gold.dim_product
+  primary_key:
+  - product_key
+  fields:
+  - name: product_key
+    expression:
+      sql: product_key
+    datatype: String
+    description: md5 of product_sku (macro product_key).
+  - name: product_sku
+    expression:
+      sql: product_sku
+    datatype: String
+    description: GA's product SKU. Business key.
+  - name: product_name
+    expression:
+      sql: product_name
+    datatype: String
+    description: Name on the SKU's most recent row (some products were renamed during the window).
+  - name: product_category
+    expression:
+      sql: product_category
+    datatype: String
+    description: 'The SKU''s most frequent real category: first folder after Home/, kept only when it is in the
+      seed product_category_map (which also merges near duplicates); Unknown when none.'
+- name: dim_ecommerce_action
+  description: The 9 GA product action codes, from the seed ecommerce_actions. Code 0 is GA's own Unknown action,
+    so there is no extra Unknown member.
+  source: gold.dim_ecommerce_action
+  primary_key:
+  - ecommerce_action_key
+  fields:
+  - name: ecommerce_action_key
+    expression:
+      sql: ecommerce_action_key
+    datatype: String
+    description: md5 of action_code (macro ecommerce_action_key).
+  - name: action_code
+    expression:
+      sql: action_code
+    datatype: String
+    description: GA's action code, 0–8, as text.
+  - name: action_name
+    expression:
+      sql: action_name
+    datatype: String
+    description: Action name, e.g. Add to cart.
+  - name: funnel_step
+    expression:
+      sql: funnel_step
+    datatype: Integer
+    description: 1 product view, 2 add to cart, 3 checkout, 4 purchase; empty for other actions.
+relationships:
+- name: fct_sessions_to_dim_date
+  from: fct_sessions
+  to: dim_date
+  from_columns:
+  - session_date
+  to_columns:
+  - date
+- name: fct_sessions_to_dim_visitor
+  from: fct_sessions
+  to: dim_visitor
+  from_columns:
+  - visitor_key
+  to_columns:
+  - visitor_key
+- name: fct_sessions_to_dim_channel
+  from: fct_sessions
+  to: dim_channel
+  from_columns:
+  - channel_key
+  to_columns:
+  - channel_key
+- name: fct_sessions_to_dim_device
+  from: fct_sessions
+  to: dim_device
+  from_columns:
+  - device_key
+  to_columns:
+  - device_key
+- name: fct_sessions_to_dim_geography
+  from: fct_sessions
+  to: dim_geography
+  from_columns:
+  - geography_key
+  to_columns:
+  - geography_key
+- name: fct_transactions_to_dim_date
+  from: fct_transactions
+  to: dim_date
+  from_columns:
+  - session_date
+  to_columns:
+  - date
+- name: fct_transactions_to_dim_visitor
+  from: fct_transactions
+  to: dim_visitor
+  from_columns:
+  - visitor_key
+  to_columns:
+  - visitor_key
+- name: fct_transactions_to_dim_channel
+  from: fct_transactions
+  to: dim_channel
+  from_columns:
+  - channel_key
+  to_columns:
+  - channel_key
+- name: fct_transactions_to_dim_device
+  from: fct_transactions
+  to: dim_device
+  from_columns:
+  - device_key
+  to_columns:
+  - device_key
+- name: fct_transactions_to_dim_geography
+  from: fct_transactions
+  to: dim_geography
+  from_columns:
+  - geography_key
+  to_columns:
+  - geography_key
+- name: fct_product_events_to_dim_date
+  from: fct_product_events
+  to: dim_date
+  from_columns:
+  - session_date
+  to_columns:
+  - date
+- name: fct_product_events_to_dim_visitor
+  from: fct_product_events
+  to: dim_visitor
+  from_columns:
+  - visitor_key
+  to_columns:
+  - visitor_key
+- name: fct_product_events_to_dim_channel
+  from: fct_product_events
+  to: dim_channel
+  from_columns:
+  - channel_key
+  to_columns:
+  - channel_key
+- name: fct_product_events_to_dim_device
+  from: fct_product_events
+  to: dim_device
+  from_columns:
+  - device_key
+  to_columns:
+  - device_key
+- name: fct_product_events_to_dim_geography
+  from: fct_product_events
+  to: dim_geography
+  from_columns:
+  - geography_key
+  to_columns:
+  - geography_key
+- name: fct_sessions_to_dim_page_landing
+  from: fct_sessions
+  to: dim_page
+  from_columns:
+  - landing_page_key
+  to_columns:
+  - page_key
+- name: fct_product_events_to_dim_page
+  from: fct_product_events
+  to: dim_page
+  from_columns:
+  - page_key
+  to_columns:
+  - page_key
+- name: fct_product_events_to_dim_product
+  from: fct_product_events
+  to: dim_product
+  from_columns:
+  - product_key
+  to_columns:
+  - product_key
+- name: fct_product_events_to_dim_ecommerce_action
+  from: fct_product_events
+  to: dim_ecommerce_action
+  from_columns:
+  - ecommerce_action_key
+  to_columns:
+  - ecommerce_action_key

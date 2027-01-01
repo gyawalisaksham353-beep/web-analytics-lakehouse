@@ -10,7 +10,7 @@ requires-python = ">=3.12,<3.13"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["dbt/target", "dbt/dbt_packages"]
+extend-exclude = ["dbt/target", "dbt/dbt_packages", "semantic/vendor"]
 
 [tool.ruff.lint]
 # E/F: pycodestyle errors + pyflakes (real bugs: unused names, undefined names)
@@ -24,7 +24,7 @@ select = ["E", "F", "I", "B", "UP", "S", "N", "SIM"]
 "**/tests/**" = ["S101"]
 
 [tool.pytest.ini_options]
-testpaths = ["ingestion/tests", "transformation/tests"]
+testpaths = ["ingestion/tests", "transformation/tests", "semantic/tests", "publishing/tests", "ai_agent/tests"]
 pythonpath = ["."]
 # Expected: the first load of a date has no old rows to delete.
 filterwarnings = ["ignore:Delete operation did not match any records"]

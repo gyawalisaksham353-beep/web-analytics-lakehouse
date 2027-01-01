@@ -237,6 +237,13 @@ models:
               arguments:
                 to: ref('dim_product')
                 field: product_key
+      - name: ecommerce_action_code
+        description: Code of the product action (2 detail view, 3 add to cart, 6 purchase, ...); the same value as dim_ecommerce_action.action_code, kept here so metrics on this fact can filter by action.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
       - name: ecommerce_action_key
         description: The product action.
         data_tests:

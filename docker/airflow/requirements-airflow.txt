@@ -6,3 +6,6 @@
 # this project allows DuckDB 1.5.x only.
 duckdb==1.5.5
 pyiceberg[pyarrow,s3fs,pyiceberg-core]==0.12.0
+# Ossie validator (semantic/vendor/ossie) run by the publish DAG; versions from the constraints file
+jsonschema==4.26.0
+sqlglot==30.38.0

@@ -1,10 +1,8 @@
 # Runs on every pull request and on pushes to main. Uses no real credentials.
 # Actions are pinned by commit, because a tag can be moved to different code.
 #
-# Guide §11 also asks for these checks, to add with their phases:
-#   Ossie validation and drift        Phase 5
-#   Power BI converter run            Phase 5
-#   SQL/DAX metric parity             Phase 5/6
+# Guide §11 also asks for SQL/DAX metric parity: it needs Power BI Desktop (Windows), so it
+# is a manual release step (README, "Semantic layer").
 
 name: ci
 
@@ -53,6 +51,23 @@ jobs:
         env:
           DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
         run: ../.dbt-venv/bin/dbt build --target ci --event-time-start 2016-11-25 --event-time-end 2016-11-26
+
+  semantic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install pinned host tools (with the Ossie converter)
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -r requirements-dev.lock
+      # Builds Gold on the one-day fixture, then: Ossie validator, every field exists in Gold,
+      # every metric's SQL runs, converter warnings allow-listed, committed Power BI model current.
+      - name: Ossie model against fixture Gold
+        env:
+          DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+          REQUIRE_FIXTURE_GOLD: "1"
+        run: make semantic-check
 
   secret-scan:
     runs-on: ubuntu-24.04

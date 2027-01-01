@@ -30,6 +30,7 @@ select
     s.geography_key,
     {{ product_key('p.product_sku') }}                     as product_key,
     {{ ecommerce_action_key('p.ecommerce_action_type') }}  as ecommerce_action_key,
+    cast(p.ecommerce_action_type as varchar)               as ecommerce_action_code,  -- lets Ossie metrics filter by action
     h.page_key,
     p.product_category                                     as list_category,
     p.product_quantity                                     as quantity,

@@ -61,3 +61,5 @@ docs/DECISIONS.md
 !dbt/fixtures/*.parquet
 .dbt-venv/
 dbt/.user.yml
+.ci/
+ai_agent/.logs/
